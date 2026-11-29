@@ -380,7 +380,15 @@ static PARTIAL: std::sync::LazyLock<f64> = std::sync::LazyLock::new(|| std::env:
 // a partly aligned mate loses only its own MAPQ, not its partner's: HG001 chr17:43064827 AT>A (true
 // 0/1) lost its deletion read when its 75M76S mate (49.7 % aligned, clipped at a shared breakpoint)
 // counted as unaligned. BRCA12_PARTIAL_MATE=1 makes the partner MAPQ 0 as well (ffc5492).
-static PARTIAL_MATE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_PARTIAL_MATE").is_ok_and(|v| v == "1"));
+// Default since then: the partner loses its MAPQ too (ffc5492: removes the paralogue clusters HG004
+// chr13:32322545-565 and chr17:43128427-445, HG007 chr17:43159488, HG001 chr17:43103445), except when
+// the partly aligned mate covers at least PARTIAL_KEEP of its bases and the two form a proper pair: the
+// 75M76S mate of chr17:43064827 (49.7 %, proper) keeps its partner; the partly aligned mates in the
+// clusters cover 17-43 % or lie 55 kb away (23S75M53S, 49.7 %, not proper).
+// BRCA12_PARTIAL_MATE=1: partner always MAPQ 0 (ffc5492); =0: never (c47316a).
+static PARTIAL_MATE: std::sync::LazyLock<Option<bool>> =
+    std::sync::LazyLock::new(|| std::env::var("BRCA12_PARTIAL_MATE").ok().map(|v| v == "1"));
+static PARTIAL_KEEP: std::sync::LazyLock<f64> = std::sync::LazyLock::new(|| std::env::var("BRCA12_PARTIAL_KEEP").ok().and_then(|v| v.parse().ok()).unwrap_or(0.45));
 static NO_RESCUE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_RESCUE").is_ok_and(|v| v == "0"));
 
 /// alignments of a read pair with the own aligner (from hla-wgs): the best proper pair on one target
@@ -807,7 +815,18 @@ pub fn to_bam(r1: &str, r2: &str, reference: &str, regions: &[(String, u64, u64,
                     }
                 };
                 let (p1, p2) = (partial(&h1, x.seq.len()), partial(&h2, y.seq.len()));
-                let (u1, u2) = (h1.iter().all(|z| z.supp) || (p1 && *PARTIAL_MATE), h2.iter().all(|z| z.supp) || (p2 && *PARTIAL_MATE));
+                // does a partly aligned mate take its partner's MAPQ? (see PARTIAL_MATE)
+                let frac = |h: &[Hit], q: usize| h.first().map(|z| z.cigar.iter().filter(|c| c.1 == 'M' || c.1 == 'I').map(|c| c.0).sum::<u32>() as f64 / q as f64).unwrap_or(0.0);
+                let proper = match (h1.iter().find(|z| !z.supp), h2.iter().find(|z| !z.supp)) {
+                    (Some(a), Some(b)) => a.tid == b.tid && a.rev != b.rev && {
+                        let (l, r) = if a.pos <= b.pos { (a, b) } else { (b, a) };
+                        !l.rev && r.rev && r.end.max(l.end) - l.pos <= 2000
+                    },
+                    _ => false,
+                };
+                let takes = |p: bool, f: f64| p && PARTIAL_MATE.unwrap_or(!(proper && f >= *PARTIAL_KEEP));
+                let (t1, t2) = (takes(p1, frac(&h1, x.seq.len())), takes(p2, frac(&h2, y.seq.len())));
+                let (u1, u2) = (h1.iter().all(|z| z.supp) || t1, h2.iter().all(|z| z.supp) || t2);
                 for (h, p) in [(&mut h1, p1), (&mut h2, p2)] {
                     if p {
                         h.iter_mut().for_each(|z| z.mapq = 0);
