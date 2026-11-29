@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Software report (`docs/paper`) set like the other PJ Labs reports: text in two columns, head,
+  summary, highlights, figures and wide tables across the full width, IBM Plex Mono throughout
+  (also in the figures), DOI in the head, page numbers. The head now names the released version
+  1.1.0 (22 November 2026) and the DOI of the record. Text and numbers otherwise unchanged.
 - Validation, arm B in the cloud (`validation/giab_novaseq`): new NovaSeq 30x reads of HG003 to HG007
   over BRCA1/BRCA2 against GIAB v4.2.1: SNVs 974/974 with 1 false positive (intron), indels 167/167,
   every exonic variant found without a false positive; all five samples pass the preregistered
