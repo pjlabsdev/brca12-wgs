@@ -52,11 +52,11 @@ ol.refs { font-size: 7.2pt; padding-left: 20pt; line-height: 1.33; } ol.refs li 
 <line x1="144" y1="40.92" x2="144" y2="59.08" stroke="#A57A27" stroke-width="5" stroke-linecap="round"/>
 <line x1="170" y1="34.90" x2="170" y2="65.10" stroke="#A57A27" stroke-width="5" stroke-linecap="round"/>
 <line x1="196" y1="40.92" x2="196" y2="59.08" stroke="#A57A27" stroke-width="5" stroke-linecap="round"/></g>
-<text x="315" y="72" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-weight="500" font-size="46" fill="#141413">PJ Labs</text></svg></div><div class="kind">Software report · preprint<br>Version 1.1.0 (in preparation) · 15 November 2026</div></div>
+<text x="315" y="72" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-weight="500" font-size="46" fill="#141413">PJ Labs</text></svg></div><div class="kind">Software report · preprint<br>Version 1.1.0 · 22 November 2026</div></div>
 
 <h1>brca12-wgs: a reproducible Nextflow pipeline for <i>BRCA1</i>/<i>BRCA2</i> germline analysis from genome, exome and panel sequencing on GRCh38</h1>
 <div class="meta"><strong>Peter Jungwirth, MSc</strong> · PJ Labs, Austria</div>
-<div class="small">Software: https://github.com/pjlabsdev/brca12-wgs · DOI: <span id="doi">10.5281/zenodo.24173638 (version 1.0.1)</span> · Licence: MIT</div>
+<div class="small">Software: https://github.com/pjlabsdev/brca12-wgs · DOI: <span id="doi">10.5281/zenodo.24173638</span> · Licence: MIT</div>
 
 <div class="top">
 <div class="summary">
@@ -259,7 +259,7 @@ ol.refs { font-size: 7.2pt; padding-left: 20pt; line-height: 1.33; } ol.refs li 
 </ul>
 
 <h2>6 Availability and requirements</h2>
-<p><strong>Repository:</strong> https://github.com/pjlabsdev/brca12-wgs · <strong>Archived version:</strong> DOI 10.5281/zenodo.24173638 (version 1.0.1) · <strong>Operating systems:</strong> Linux, macOS · <strong>Requirements:</strong> Nextflow ≥ 23.10, Java 17, conda/mamba, Docker, Singularity or the listed tools, GRCh38 FASTA with index and dictionary, Ensembl VEP GRCh38 cache, ClinVar VCF · <strong>Licence:</strong> MIT.</p>
+<p><strong>Repository:</strong> https://github.com/pjlabsdev/brca12-wgs · <strong>Archived version:</strong> DOI 10.5281/zenodo.24173638 · <strong>Operating systems:</strong> Linux, macOS · <strong>Requirements:</strong> Nextflow ≥ 23.10, Java 17, conda/mamba, Docker, Singularity or the listed tools, GRCh38 FASTA with index and dictionary, Ensembl VEP GRCh38 cache, ClinVar VCF · <strong>Licence:</strong> MIT.</p>
 <pre>nextflow run main.nf -profile conda \
   --sample S --reads_r1 S_R1.fastq.gz --reads_r2 S_R2.fastq.gz \
   --reference GRCh38.fa --vep_cache ~/.vep --clinvar_vcf clinvar.vcf.gz</pre>
