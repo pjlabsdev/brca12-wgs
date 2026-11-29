@@ -1234,9 +1234,9 @@ def ont_all_text(d):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--fonts")
-    p.add_argument("--version", default="1.1.0 (in preparation)")
-    p.add_argument("--date", default="13 November 2026")
-    p.add_argument("--doi", default="10.5281/zenodo.24173638 (version 1.0.1)")
+    p.add_argument("--version", default="1.1.0")
+    p.add_argument("--date", default="22 November 2026")
+    p.add_argument("--doi", default="10.5281/zenodo.24173638")
     args = p.parse_args(argv)
     d = Data()
     page = build(d, args.fonts, args.version, args.date, args.doi)
