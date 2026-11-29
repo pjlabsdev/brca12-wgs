@@ -6,7 +6,7 @@ cannot drift from the data. Usage:
 
     python3 docs/paper/build_paper.py [--fonts DIR] > docs/paper/brca12-wgs-application-note.html
 
---fonts points to a directory with the IBM Plex Mono and Instrument Sans woff2 files (fontsource
+--fonts points to a directory with the IBM Plex Mono woff2 files (fontsource
 layout); they are embedded so that the PDF does not depend on installed fonts.
 """
 import argparse
@@ -29,7 +29,6 @@ INK, SUB, LINE, PAPER = "#141413", "#56544C", "#D8D5CC", "#FAF9F5"
 GOLD = "#A57A27"                       # brand mark only, never a chart colour
 OK, BAD, WARN, BLUE, GREY = "#2A7350", "#B3261E", "#8F5B00", "#2F5D8A", "#9A978E"
 MONO = "'IBM Plex Mono', ui-monospace, Menlo, monospace"
-SANS = "'Instrument Sans', 'Helvetica Neue', Arial, sans-serif"
 
 LOGO = """<svg xmlns="http://www.w3.org/2000/svg" height="26" viewBox="0 0 600 95" role="img" aria-label="PJ Labs">
 <g><path d="M 60,18.5 L 70,23.1 L 80,29.4 L 90,36.5 L 100,44.2 L 110,51.8 L 120,59.2 L 130,65.8 L 140,71.4 L 150,75.6 L 160,78.2 L 170,79.1 L 180,78.2 L 190,75.6 L 200,71.4 L 210,65.8 L 220,59.2 L 230,51.8 L 240,44.2 L 250,36.5" fill="none" stroke="#A57A27" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
@@ -206,7 +205,10 @@ def esc(text):
 
 
 def text(x, y, s, size=8, anchor="start", fill=INK, mono=False, weight=400, italic=False, rotate=None):
-    style = f"font-family:{MONO if mono else SANS};font-size:{size}px;font-weight:{weight};" + ("font-style:italic;" if italic else "")
+    # figure labels set in IBM Plex Mono throughout; labels that were laid out for a proportional face
+    # are set 15 % smaller so that they keep their width
+    size = size if mono else round(size * 0.85, 2)
+    style = f"font-family:{MONO};font-size:{size}px;font-weight:{weight};" + ("font-style:italic;" if italic else "")
     tr = f' transform="rotate({rotate} {x} {y})"' if rotate is not None else ""
     return f'<text x="{x:.1f}" y="{y:.1f}" text-anchor="{anchor}" fill="{fill}" style="{style}"{tr}>{esc(s)}</text>'
 
@@ -500,7 +502,7 @@ def fig_large(d):
         note = re.sub(r" \(legacy exon \d+\)", "", note)
         note = note.replace("deletion of ", "").replace("tandem duplication of ", "").replace("Alu insertion in ", "")
         b.append(text(8, y + 2.6, f"{e['gene']}  {kind}", 7.6, mono=True))
-        b.append(text(150, y + 2.6, note[:44], 7.2, fill=SUB))
+        b.append(text(150, y + 2.6, note[:44], 6.0, fill=SUB))
         b.append(text(300, y + 2.6, fmt_bp(e["size"]), 7.6, "end", mono=True))
         # size bar on log scale
         bx0, bx1 = 306, 356
@@ -638,8 +640,7 @@ def fonts_css(directory):
     if not directory:
         return ""
     css = []
-    wanted = [("IBM Plex Mono", "ibm-plex-mono", ("400-normal", "500-normal", "400-italic")),
-              ("Instrument Sans", "instrument-sans", ("400-normal", "500-normal", "400-italic", "500-italic"))]
+    wanted = [("IBM Plex Mono", "ibm-plex-mono", ("400-normal", "500-normal", "400-italic", "500-italic"))]
     for family, slug, variants in wanted:
         for variant in variants:
             weight, style = variant.split("-")
@@ -730,39 +731,40 @@ def build(d, fonts, version, date, doi):
                     f"<td>{t['controlsReported'] + (t['controlsWithReadEndSignal'] if s['type'] == 'ALU' else 0)} / {t['controls']}</td></tr>")
     style = f"""
 {fonts_css(fonts)}
-@page {{ size: A4; margin: 17mm 16mm 18mm 16mm; }}
+@page {{ size: A4; margin: 18mm 15mm 20mm 15mm; }}
 * {{ box-sizing: border-box; }}
-body {{ font-family: {SANS}; font-size: 9.2pt; line-height: 1.42; color: {INK}; margin: 0; }}
+body {{ font-family: {MONO}; font-size: 7.8pt; line-height: 1.45; color: {INK}; margin: 0; }}
 .mast {{ display: flex; justify-content: space-between; align-items: center; border-bottom: 1.2px solid {INK}; padding-bottom: 6pt; margin-bottom: 12pt; }}
 .mast .kind {{ font-family: {MONO}; font-size: 7.8pt; color: {SUB}; text-align: right; line-height: 1.35; }}
-h1 {{ font-family: {MONO}; font-weight: 500; font-size: 16.5pt; line-height: 1.22; margin: 0 0 8pt; letter-spacing: -0.2pt; }}
-h2 {{ font-family: {MONO}; font-weight: 500; font-size: 10.6pt; margin: 13pt 0 4pt; break-after: avoid; }}
-h3 {{ font-family: {MONO}; font-weight: 500; font-size: 9.2pt; margin: 9pt 0 2pt; break-after: avoid; }}
+h1 {{ font-family: {MONO}; font-weight: 500; font-size: 14pt; line-height: 1.22; margin: 0 0 8pt; letter-spacing: -0.2pt; }}
+h2 {{ font-family: {MONO}; font-weight: 500; font-size: 10pt; margin: 13pt 0 4pt; break-after: avoid; }}
+h3 {{ font-family: {MONO}; font-weight: 500; font-size: 8.4pt; margin: 9pt 0 2pt; break-after: avoid; }}
 p {{ margin: 0 0 5.5pt; text-align: justify; hyphens: auto; }}
-.meta {{ font-size: 9.4pt; margin-bottom: 3pt; }} .meta strong {{ font-weight: 500; }}
+.meta {{ font-size: 8.4pt; margin-bottom: 3pt; }} .meta strong {{ font-weight: 500; }}
 .small {{ font-family: {MONO}; font-size: 7.6pt; color: {SUB}; line-height: 1.4; }}
-.top {{ display: grid; grid-template-columns: 1fr 58mm; gap: 6mm; margin: 10pt 0 6pt; }}
+.top {{ margin: 10pt 0 6pt; }}
 .summary {{ border-top: 1px solid {LINE}; padding-top: 6pt; }}
-.summary p {{ font-size: 9pt; }}
-.highlights {{ background: #F3F1EA; border-radius: 5px; padding: 8pt 9pt; font-size: 8.3pt; line-height: 1.38; }}
-.highlights h2 {{ margin: 0 0 4pt; font-size: 9pt; }} .highlights ul {{ margin: 0; padding-left: 11pt; }} .highlights li {{ margin-bottom: 3.5pt; }}
-.ruo {{ border: 1px solid {WARN}; border-left-width: 3px; border-radius: 4px; padding: 5pt 8pt; font-size: 8.2pt; margin: 6pt 0 8pt; }}
+.summary p {{ font-size: 7.8pt; }}
+.highlights {{ background: #F3F1EA; border-radius: 5px; padding: 7pt 9pt; margin-top: 6pt; font-size: 7.6pt; line-height: 1.38; }}
+.highlights h2 {{ margin: 0 0 4pt; font-size: 9pt; }} .highlights ul {{ margin: 0; padding-left: 11pt; column-count: 2; column-gap: 6mm; }} .highlights li {{ margin-bottom: 3pt; break-inside: avoid; }}
+.ruo {{ border: 1px solid {WARN}; border-left-width: 3px; border-radius: 4px; padding: 5pt 8pt; font-size: 7.6pt; margin: 6pt 0 8pt; }}
 .ruo strong {{ font-family: {MONO}; font-weight: 500; color: {WARN}; }}
-.cols {{ column-count: 2; column-gap: 7mm; }}
-figure {{ margin: 8pt 0 9pt; break-inside: avoid; column-span: all; }}
+.cols {{ column-count: 2; column-gap: 6mm; }}
+figure {{ margin: 8pt 1px 9pt; break-inside: avoid; column-span: all; }}
 figure .frame {{ border: 1px solid {LINE}; border-radius: 5px; padding: 6pt; background: #FFFFFF; }}
-figcaption, caption {{ font-size: 8pt; line-height: 1.35; color: {INK}; text-align: left; margin-top: 4pt; }}
+figcaption, caption {{ font-size: 7.4pt; line-height: 1.35; color: {INK}; text-align: left; margin-top: 4pt; }}
 figcaption strong, caption strong {{ font-family: {MONO}; font-weight: 500; }}
-table {{ border-collapse: collapse; width: 100%; font-size: 7.9pt; margin: 4pt 0 9pt; break-inside: avoid; }}
+table {{ border-collapse: collapse; width: 100%; font-size: 7.2pt; margin: 4pt 0 9pt; break-inside: avoid; }}
+.cols table:not(.wide) {{ break-inside: auto; }} tr {{ break-inside: avoid; }}
 .wide {{ column-span: all; }}
 caption {{ caption-side: top; margin: 0 0 3pt; }}
 th, td {{ border-bottom: 0.6px solid {LINE}; padding: 2.4pt 4pt; text-align: left; vertical-align: top; }}
-th {{ font-family: {MONO}; font-weight: 500; font-size: 7.4pt; color: {SUB}; border-bottom: 1px solid {INK}; }}
-code {{ font-family: {MONO}; font-size: 7.9pt; }}
-pre {{ font-family: {MONO}; font-size: 7.4pt; background: #F3F1EA; padding: 5pt 6pt; border-radius: 4px; white-space: pre-wrap; }}
+th {{ font-family: {MONO}; font-weight: 500; font-size: 7pt; color: {SUB}; border-bottom: 1px solid {INK}; }}
+code {{ font-family: {MONO}; font-size: 7.4pt; }}
+pre {{ font-family: {MONO}; font-size: 7pt; background: #F3F1EA; padding: 5pt 6pt; border-radius: 4px; white-space: pre-wrap; }}
 ul {{ margin: 0 0 5.5pt; padding-left: 12pt; }} li {{ margin-bottom: 2pt; }}
 a.cite {{ color: inherit; text-decoration: none; }}
-ol.refs {{ font-size: 7.6pt; padding-left: 14pt; line-height: 1.33; }} ol.refs li {{ margin-bottom: 1.5pt; }}
+ol.refs {{ font-size: 7.2pt; padding-left: 20pt; line-height: 1.33; }} ol.refs li {{ margin-bottom: 1.5pt; }}
 """
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
@@ -795,14 +797,16 @@ ol.refs {{ font-size: 7.6pt; padding-left: 14pt; line-height: 1.33; }} ol.refs l
 
 <div class="ruo"><strong>Research use only.</strong> brca12-wgs is not a medical device and has not been clinically validated. Its output must not be used for diagnosis, risk assessment or treatment decisions without confirmation in an accredited laboratory (for example Sanger sequencing for small variants and MLPA for copy-number changes). ACMG/AMP entries are automated hints on individual criteria, not variant classifications. A result without findings does not exclude a hereditary BRCA1/BRCA2 predisposition.</div>
 
-<figure><div class="frame">{fig_workflow()}</div>
-<figcaption><strong>Figure 1. Workflow.</strong> Reads are checked against GRCh38 and aligned. Four evidence layers are computed independently and kept separate in the report. Hints on single ACMG/AMP criteria are attached to annotated small variants; no combination rule is applied.</figcaption></figure>
+
 
 <div class="cols">
 <h2>1 Introduction</h2>
 <p>Pathogenic germline variants in the tumour suppressor genes <i>BRCA1</i> (chr17, minus strand) and <i>BRCA2</i> (chr13, plus strand) substantially increase lifetime risks of breast, ovarian, prostate and pancreatic cancer [@kuchenbaecker]. Most pathogenic alleles are truncating SNVs and small indels, but large genomic rearrangements such as single- or multi-exon deletions and duplications account for a relevant fraction of findings, particularly in <i>BRCA1</i>, which is rich in Alu repeats and has a partially duplicated pseudogene (<i>BRCA1P1</i>) near its 5′ end [@sluiter]. Insertions of mobile elements are rare but include a founder variant, the Alu insertion c.156_157insAlu in <i>BRCA2</i> exon 3 [@teugels, @machado].</p>
 <p>Whole-genome sequencing (WGS) captures all of these variant classes in a single assay, but extracting a reliable gene-level result requires several specialised tools, consistent coordinates and explicit statements about where the data are not sufficient. Openly available workflows such as BRCA-analyzer [@brcaanalyzer] were developed for amplicon panels on GRCh37/hg19, depend on licence-restricted annotation and do not report copy-number or structural variants. General-purpose germline pipelines such as Sarek [@sarek] cover WGS but are not tailored to a concise, gene-focused report with exon-level coverage and conservative interpretation hints. Because many laboratories sequence exomes or gene panels rather than genomes, the same report should also be available for targeted data.</p>
 <p><i>brca12-wgs</i> addresses this gap with three design goals: (i) GRCh38 only, with automatic rejection of other assemblies; (ii) separate, traceable evidence layers for small variants, copy-number candidates, structural variants and coverage; and (iii) reproducibility through pinned software environments, recorded tool versions and a verbatim command log.</p>
+
+<figure><div class="frame">{fig_workflow()}</div>
+<figcaption><strong>Figure 1. Workflow.</strong> Reads are checked against GRCh38 and aligned. Four evidence layers are computed independently and kept separate in the report. Hints on single ACMG/AMP criteria are attached to annotated small variants; no combination rule is applied.</figcaption></figure>
 
 <h2>2 Implementation</h2>
 <p>The pipeline is written in Nextflow DSL2 [@nextflow] and runs locally with conda environments, a Docker or Singularity image, or tools on the system path (Figure 1, Table 1).</p>
