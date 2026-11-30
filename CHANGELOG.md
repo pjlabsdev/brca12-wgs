@@ -28,7 +28,10 @@
   NA12878 exon deletions still called. Spike-in BAMs (simulated reads in the gene windows, -0.29 to
   -0.36 by construction): the false duplications of the negative control are withheld; L1-L4 and L6
   keep their gene results (structural variants or copy number), L5 BRCA1 (17-exon deletion) goes from
-  `candidate` to `not_assessable`. `BRCA12_CNV_GATE=0`: output byte-identical to before (16 BAMs).
+  `candidate` to `not_assessable`. The per-exon copy numbers of such a sample
+  are left empty in `.exons.tsv`, the JSON and the result page (the deviations stay). `BRCA12_CNV_GATE=0`:
+  output byte-identical to before (16 BAMs).
+- FASTQ: gzip is recognised by its content, not by the file name (`R1.FASTQ.GZ` works again).
 - Software report (`docs/paper`) set like the other PJ Labs reports: text in two columns, head,
   summary, highlights, figures and wide tables across the full width, IBM Plex Mono throughout
   (also in the figures), DOI in the head, page numbers. The head now names the released version

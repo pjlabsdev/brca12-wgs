@@ -355,6 +355,13 @@ pub fn gate(mut cnv: Value, gc: &HashMap<String, f64>) -> Value {
         o.insert("withheld_calls".into(), calls);
         o.insert("withheld_hints".into(), hints);
         o.insert("enabled".into(), json!(false));
+        // the per-exon copy numbers come from the same rejected fit: keep only the deviations
+        if let Some(ex) = o.get_mut("exons").and_then(|v| v.as_array_mut()) {
+            for e in ex.iter_mut().filter_map(|e| e.as_object_mut()) {
+                e.insert("copy_number".into(), Value::Null);
+                e.insert("p_two_copies".into(), Value::Null);
+            }
+        }
         o.insert("reason".into(), json!(format!(
             "coverage profile does not fit the reference panel: exon depth depends on GC content ({:.2} log2 per 10 % GC, limit {GC_SLOPE_LIMIT})", slope)));
         o.insert("reason_de".into(), json!(format!(
@@ -391,7 +398,7 @@ mod tests {
             .map(|i| {
                 let g = 0.3 + 0.015 * i as f64;
                 gc.insert(format!("E{i}"), g);
-                json!({"exon": format!("E{i}"), "log2_deviation": slope * (g - 0.45) * 10.0})
+                json!({"exon": format!("E{i}"), "log2_deviation": slope * (g - 0.45) * 10.0, "copy_number": 2, "p_two_copies": 0.9})
             })
             .collect();
         (json!({"enabled": true, "exons": exons, "calls": [{"gene": "BRCA2"}], "hints": []}), gc)
@@ -405,10 +412,12 @@ mod tests {
         assert_eq!(g["calls"], json!([]));
         assert_eq!(g["withheld_calls"].as_array().unwrap().len(), 1);
         assert_eq!(g["gc_slope_per_10pct"], 0.6);
+        assert!(g["exons"].as_array().unwrap().iter().all(|e| e["copy_number"].is_null() && e["p_two_copies"].is_null() && e["log2_deviation"].is_number()));
         let (c, gc) = cnv(0.1);
         let g = gate(c, &gc);
         assert_eq!(g["enabled"], true);
         assert_eq!(g["calls"].as_array().unwrap().len(), 1);
         assert!(g.get("withheld_calls").is_none());
+        assert_eq!(g["exons"][0]["copy_number"], 2);
     }
 }

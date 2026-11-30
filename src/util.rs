@@ -5,12 +5,7 @@ use flate2::read::MultiGzDecoder;
 use std::io::{BufRead, BufReader};
 
 pub fn open_reader(p: &str) -> Box<dyn BufRead> {
-    let f = std::fs::File::open(p).unwrap_or_else(|e| panic!("{p}: {e}"));
-    if p.ends_with(".gz") {
-        Box::new(BufReader::with_capacity(1 << 20, MultiGzDecoder::new(f)))
-    } else {
-        Box::new(BufReader::with_capacity(1 << 20, f))
-    }
+    try_open_reader(p).unwrap_or_else(|e| panic!("{p}: {e}"))
 }
 
 /// end the run with a plain message (no panic trace) and exit code 1
@@ -99,13 +94,11 @@ pub fn read_fq_res(r: &mut dyn BufRead, n: usize) -> std::io::Result<Vec<Fq>> {
 }
 
 /// open_reader that reports a missing or unreadable file instead of aborting
+/// (gzip is recognised by its magic bytes, whatever the file is called)
 pub fn try_open_reader(p: &str) -> std::io::Result<Box<dyn BufRead>> {
-    let f = std::fs::File::open(p)?;
-    Ok(if p.ends_with(".gz") {
-        Box::new(BufReader::with_capacity(1 << 20, MultiGzDecoder::new(f)))
-    } else {
-        Box::new(BufReader::with_capacity(1 << 20, f))
-    })
+    let mut f = BufReader::with_capacity(1 << 20, std::fs::File::open(p)?);
+    let gz = f.fill_buf()?.starts_with(&[0x1f, 0x8b]);
+    Ok(if gz { Box::new(BufReader::with_capacity(1 << 20, MultiGzDecoder::new(f))) } else { Box::new(f) })
 }
 
 /// Paired FASTQ reader that survives I/O errors: after a pause both files are reopened and the
@@ -191,4 +184,28 @@ pub fn revcomp(s: &[u8]) -> Vec<u8> {
             x => x,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    #[test]
+    fn gzip_is_recognised_by_its_content_not_its_name() {
+        let dir = std::env::temp_dir().join(format!("brca12-gz-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = b"@r1\nACGT\n+\nIIII\n";
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(text).unwrap();
+        let gz = gz.finish().unwrap();
+        for (name, bytes) in [("R1.FASTQ.GZ", &gz[..]), ("r1.fq", &gz[..]), ("plain.fastq.gz", &text[..]), ("plain.fq", &text[..])] {
+            let p = dir.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            let mut out = Vec::new();
+            try_open_reader(p.to_str().unwrap()).unwrap().read_to_end(&mut out).unwrap();
+            assert_eq!(out, text, "{name}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
