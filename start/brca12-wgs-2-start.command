@@ -12,7 +12,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 CONF="$HOME/.brca12-wgs"
 
 if [ -n "${BRCA12_LANG:-}" ]; then [ "$BRCA12_LANG" = de ] && DE=1 || DE=0
-elif [ "${LANG:-}" != "${LANG#de}" ] || [ "$(defaults read -g AppleLocale 2>/dev/null | cut -c1-2)" = "de" ]; then DE=1; else DE=0; fi
+elif case "${LANG:-}" in de*) true ;; *) false ;; esac || [ "$(defaults read -g AppleLocale 2>/dev/null | cut -c1-2)" = "de" ]; then DE=1; else DE=0; fi
 tr_() { if [ "$DE" = 1 ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 
 # ── display (PJ Labs: gold accent, no bold) ──────────────────────────────────
