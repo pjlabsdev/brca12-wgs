@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- FASTQ input: the reads are aligned with the own aligner from hla-wgs (k-mer anchors, chaining,
+  two-piece affine DP) instead of minimap2; the binary has no C aligner left. Mapping quality as
+  minimap2 computes it for short reads (identity, anchor count, competing chains, pair MAPQ from
+  pe.c), mate rescue only for whole, good alignments, a partly aligned mate (< 50 % of its bases,
+  no second piece) gets MAPQ 0 and so does its partner, unless the mate covers at least 45 % in a
+  proper pair; in tandem repeats each anchor diagonal is also aligned alone. GIAB NovaSeq 30x
+  whole genomes HG001 to HG007 (Mac, whole GRCh38): SNVs 1334 found / 4 missed / 13 false
+  (minimap2 1333 / 5 / 44), indels 233 / 3 / 4 (231 / 5 / 4), exons without error for both, same
+  run time (HG001 557 s against 549 s). Cloud, 12 GIAB samples: SNVs 2228 / 4 / 7 (minimap2
+  2228 / 4 / 11), indels 390 / 6 / 4 (387 / 9 / 6), 10 of 10 carriers found by both. Switches for
+  tests: `BRCA12_MAPQ=old`, `BRCA12_SUBC=0`, `BRCA12_RESCUE=old|0`, `BRCA12_PARTIAL=0`,
+  `BRCA12_PARTIAL_MATE=0|1`, `BRCA12_PARTIAL_KEEP`, `BRCA12_DIAG=0`.
+- Caller: one read argues at most 5.0 log10 for one allele over another (as GATK's global read
+  mismapping rate). Two misplaced reads no longer call a 310 bp deletion against 84 reference reads
+  (HG005 HiSeq FASTQ). BAM path, 51 samples: no sample worse; GIAB NovaSeq SNV false positives 3
+  (was 7), HPRC 39 samples SNV false positives 118 (was 122), indel 379 (was 382), no true call
+  lost. `BRCA12_MISMAP=0` switches it off.
 - Exon copy number: GC gate. A sample whose exon depths depend on the GC content of the exons (slope
   of the log2 deviation against GC above 0.2 log2 per 10 % GC) gets "exon copy number not assessable"
   instead of exon deletion calls, and no `candidate` from them. GIAB NovaSeq 30x: HG006 (slope 0.60)
