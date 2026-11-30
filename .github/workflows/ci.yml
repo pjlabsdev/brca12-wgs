@@ -17,7 +17,8 @@ jobs:
       - name: Version and usage text
         run: |
           ./target/release/brca12-wgs --version
-          ./target/release/brca12-wgs 2>&1 | grep -q "R1.fastq.gz R2.fastq.gz OUTPREFIX"
+          usage=$(./target/release/brca12-wgs 2>&1) || test $? -eq 2
+          grep -q "R1.fastq.gz R2.fastq.gz OUTPREFIX" <<<"$usage"
       - name: Start file syntax
         run: bash -n start/brca12-wgs-2-start.command && bash tests/run_start_2.sh
   unit:
