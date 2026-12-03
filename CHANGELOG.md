@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Author ORCID (0009-0001-3351-1179) in `CITATION.cff`, `.zenodo.json`, README, the citation line of the
+  result page and the application note.
 - FASTQ input: the reads are aligned with the own aligner from hla-wgs (k-mer anchors, chaining,
   two-piece affine DP) instead of minimap2; the binary has no C aligner left. Mapping quality as
   minimap2 computes it for short reads (identity, anchor count, competing chains, pair MAPQ from
