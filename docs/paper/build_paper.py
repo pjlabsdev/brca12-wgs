@@ -546,7 +546,6 @@ def fig_depth(d):
         rows = [r for r in d.depth if r["panel"] == key]
         panels.append((key, rows))
     w, ph = 720, 118
-    h = ph * len(panels) + 22
     b = []
     left, right = 46, 706
     for i, (key, rows) in enumerate(panels):
@@ -579,7 +578,66 @@ def fig_depth(d):
             b.append(f'<circle cx="{X((int(r["start"]) + int(r["end"])) / 2):.1f}" cy="{Y(v):.1f}" r="1.1" fill="{BAD if inside else GREY}"/>')
         b.append(text(right, y1 + 17, f"{rows[0]['chrom']}:{lo / 1e6:.2f}–{hi / 1e6:.2f} Mb", 6.8, "end", SUB, mono=True))
     b.append(text(10, 12 + ph * len(panels) / 2, "log2 depth ratio (1 kb bins)", 7.2, "middle", SUB, rotate=-90))
-    return svg(w, h, b)
+    h, box = depth_boxes(panels, 12 + ph * len(panels) + 4)
+    return svg(w, h, b + box)
+
+
+def quantile(values, q):
+    # linear interpolation between order statistics (numpy default, Hyndman-Fan type 7)
+    s = sorted(values)
+    pos = (len(s) - 1) * q
+    k = int(math.floor(pos))
+    return s[k] if k + 1 >= len(s) else s[k] + (s[k + 1] - s[k]) * (pos - k)
+
+
+def depth_boxes(panels, top):
+    # panel d of figure 5: per profile, the log2 ratios of the bins that overlap the spiked interval
+    # (filled) and of all other bins (open), as horizontal box plots on the scale of the profiles
+    groups = []
+    for key, rows in panels:
+        ev_s, ev_e = int(rows[0]["event_start"]), int(rows[0]["event_end"])
+        hit = [ev_e > ev_s and int(r["start"]) < ev_e and int(r["end"]) > ev_s for r in rows]
+        inside = [float(r["log2"]) for r, x in zip(rows, hit) if x]
+        outside = [float(r["log2"]) for r, x in zip(rows, hit) if not x]
+        if inside:
+            groups.append((f"{key}  bins in the spiked interval", inside, True))
+        groups.append((f"{key}  {'other bins' if inside else 'all bins, nothing spiked'}", outside, False))
+    left, right, rh = 236, 706, 16
+    y0 = top + 14
+    y1 = y0 + rh * len(groups)
+    lo, hi = -2.0, 1.2
+
+    def X(v):
+        return left + (max(lo, min(hi, v)) - lo) / (hi - lo) * (right - left)
+
+    b = [text(46, top + 6, "d  Bins inside and outside the spiked interval", 7.6, weight=500)]
+    for v in (-2, -1, 0, 1):
+        b.append(f'<line x1="{X(v):.1f}" y1="{y0}" x2="{X(v):.1f}" y2="{y1}" stroke="{LINE}" stroke-width="0.6"/>')
+        b.append(text(X(v), y1 + 10, str(v), 6.8, "middle", SUB, mono=True))
+    b.append(f'<line x1="{X(0):.1f}" y1="{y0}" x2="{X(0):.1f}" y2="{y1}" stroke="{SUB}" stroke-width="0.6" stroke-dasharray="3 2"/>')
+    b.append(f'<line x1="{X(-1):.1f}" y1="{y0}" x2="{X(-1):.1f}" y2="{y1}" stroke="{BAD}" stroke-width="0.6" stroke-dasharray="3 2"/>')
+    b.append(text((left + right) / 2, y1 + 21, "log2 depth ratio (1 kb bins)", 7.2, "middle", SUB))
+    for i, (label, values, filled) in enumerate(groups):
+        y = y0 + rh * i + rh / 2
+        q1, med, q3 = quantile(values, 0.25), quantile(values, 0.5), quantile(values, 0.75)
+        iqr = q3 - q1
+        lo_w = min(v for v in values if v >= q1 - 1.5 * iqr)
+        hi_w = max(v for v in values if v <= q3 + 1.5 * iqr)
+        colour = BAD if filled else GREY
+        b.append(text(46, y + 2.6, label, 7.2))
+        b.append(text(left - 8, y + 2.6, f"n = {len(values)}", 6.8, "end", SUB, mono=True))
+        b.append(f'<line x1="{X(lo_w):.1f}" y1="{y:.1f}" x2="{X(q1):.1f}" y2="{y:.1f}" stroke="{colour}" stroke-width="0.9"/>')
+        b.append(f'<line x1="{X(q3):.1f}" y1="{y:.1f}" x2="{X(hi_w):.1f}" y2="{y:.1f}" stroke="{colour}" stroke-width="0.9"/>')
+        for v in (lo_w, hi_w):
+            b.append(f'<line x1="{X(v):.1f}" y1="{y - 3:.1f}" x2="{X(v):.1f}" y2="{y + 3:.1f}" stroke="{colour}" stroke-width="0.9"/>')
+        b.append(f'<rect x="{X(q1):.1f}" y="{y - 5:.1f}" width="{max(0.8, X(q3) - X(q1)):.1f}" height="10" '
+                 f'fill="{colour if filled else "#FFFFFF"}" stroke="{colour}" stroke-width="0.9"/>')
+        b.append(f'<line x1="{X(med):.1f}" y1="{y - 5:.1f}" x2="{X(med):.1f}" y2="{y + 5:.1f}" '
+                 f'stroke="{"#FFFFFF" if filled else INK}" stroke-width="1.4"/>')
+        for v in values:
+            if v < lo_w or v > hi_w:
+                b.append(f'<circle cx="{X(v):.1f}" cy="{y:.1f}" r="1.6" fill="none" stroke="{colour}" stroke-width="0.8"/>')
+    return y1 + 28, b
 
 
 # ------------------------------------------------------------------ figure 6: read ends at the Alu sites
@@ -877,7 +935,7 @@ ol.refs {{ font-size: 7.2pt; padding-left: 20pt; line-height: 1.33; }} ol.refs l
 <figcaption><strong>Figure 4. Spiked large events and the evidence layer that reported them.</strong> CNVkit 1.0.2 and 1.1.0 differ only in the exclusion of bins without coverage. Single-sample depth methods are not expected to resolve events of one or a few 1 kb bins; n/a marks layers that cannot apply.</figcaption></figure>
 
 <figure><div class="frame">{fig_depth(d)}</div>
-<figcaption><strong>Figure 5. Read-depth signal of spiked heterozygous deletions.</strong> Each point is a 1 kb bin (CNVkit log2 ratio). The dashed line marks the expected value for one copy (−1). Shaded: spiked interval. The signal is present in the bins; whether it is reported depends on the segmentation.</figcaption></figure>
+<figcaption><strong>Figure 5. Read-depth signal of spiked heterozygous deletions.</strong> Each point is a 1 kb bin (CNVkit log2 ratio). The dashed line marks the expected value for one copy (−1). Shaded: spiked interval. The signal is present in the bins; whether it is reported depends on the segmentation. d, the same bins as box plots: bins overlapping the spiked interval filled, all others open; box, quartiles; line, median; whiskers, 1.5 × the interquartile range; circles, outliers. Simulated events in real reads, not patient samples.</figcaption></figure>
 
 <div class="cols">
 <h3>3.4 Real structural variants</h3>
