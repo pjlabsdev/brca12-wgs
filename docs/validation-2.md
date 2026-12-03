@@ -89,20 +89,36 @@ Genomes NovaSeq genomes does not fit (false duplication calls also in the negati
 ## Paired FASTQ input
 
 `brca12-wgs R1.fastq.gz R2.fastq.gz OUTPREFIX --reference REF.fa`: read pairs with genome-unique
-31-mers of the genes are aligned inside the program (minimap2, compiled in) to the genes, the control
-windows and 135 paralogous decoy loci found in the reference (601 kb). HG001 against GIAB v4.2.1:
+31-mers of the genes are aligned inside the program to the genes, the control windows and 135
+paralogous decoy loci found in the reference (601 kb). The aligner is the own one from hla-wgs
+(k-mer anchors, chaining, two-piece affine DP; in 2.0 minimap2 was compiled in), with mapping
+quality computed as minimap2 does for short reads.
 
-| input | region | SNV TP/truth | SNV FP | indel TP/truth | indel FP |
-|---|---|---:|---:|---:|---:|
-| reads of the 1000 Genomes BAM as FASTQ | gene loci | 269/269 | 1 | 49/49 | 0 |
-| GIAB NovaSeq PCR-free 30x whole-genome FASTQ (361 million pairs, 6 min) | gene loci | 267/269 | 7 | 48/49 | 0 |
-| the same | exons +/- 20 bp | 20/20 | 0 | 2/2 | 0 |
+GIAB NovaSeq PCR-free 30x whole-genome FASTQ of HG001 to HG007 against GIAB v4.2.1, gene loci, on a
+Mac (M5, whole GRCh38), found / missed / false:
 
-Without the decoys the whole-genome FASTQ gave 51 intronic SNV false positives (reads of paralogous
-copies elsewhere). The remaining ones lie in the extra 126 bp copy upstream of BRCA1 exon 1 (which
-HG001 carries), in two intronic spots and at the GIAB gap chr17:43164525; the two missed SNVs lie
-in the BRCA1P1 pseudogene part of the region. Gene result of both genes `none`, no exon copy-number
-call, the known 126 bp copy found.
+| sample | SNV | indel |
+|---|---:|---:|
+| HG001 | 267 / 2 / 1 | 49 / 0 / 0 |
+| HG002 | 95 / 0 / 0 | 20 / 0 / 0 |
+| HG003 | 262 / 1 / 2 | 46 / 1 / 1 |
+| HG004 | 86 / 0 / 0 | 21 / 0 / 0 |
+| HG005 | 255 / 0 / 0 | 32 / 0 / 0 |
+| HG006 | 253 / 0 / 5 | 45 / 1 / 2 |
+| HG007 | 116 / 1 / 5 | 20 / 1 / 1 |
+| all seven | 1334 / 4 / 13 | 233 / 3 / 4 |
+| all seven, minimap2 in the same program | 1333 / 5 / 44 | 231 / 5 / 4 |
+
+No exon had a wrong call in any sample with either aligner. The run time is the same (HG001, one
+after the other without other load: 557 s own aligner, 549 s minimap2); almost all of it is reading
+the FASTQ files. In the cloud (12 GIAB samples, HiSeq and NovaSeq, chr13+chr17 reference) the own
+aligner gave SNVs 2228 / 4 / 7 and indels 390 / 6 / 4, minimap2 2228 / 4 / 11 and 387 / 9 / 6, and
+both found all 10 carriers of pathogenic variants.
+
+Without the decoys the whole-genome FASTQ of HG001 gave 51 intronic SNV false positives (reads of
+paralogous copies elsewhere). The remaining false calls lie in intronic spots, in the extra 126 bp
+copy upstream of BRCA1 exon 1 and at GIAB gaps; the missed SNVs of HG001 lie in the BRCA1P1
+pseudogene part of the region.
 
 ## Not covered yet
 
