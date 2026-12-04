@@ -12,6 +12,7 @@ mod exons;
 mod fastq;
 mod hgvs;
 mod html;
+mod mcp;
 mod output;
 mod reads;
 mod readstats;
@@ -38,6 +39,8 @@ usage:
       the result page PREFIX.html again from PREFIX.json
   brca12-wgs report PREFIX.json [--text de|en]
       the report part for Genome PREFIX.report.json (genome.report.v1) again; --text prints it as text
+  brca12-wgs mcp
+      MCP server over stdio for Claude and other agents: start runs, read status, results and log
   brca12-wgs diag PREFIX
       PREFIX.diag.tar with the run log and the program version (no reads, no results) for a bug report
   brca12-wgs coverage <BAM|CRAM> [--reference REF.fa] [--exons EXONS.bed] [--min-mapq 20]
@@ -217,12 +220,6 @@ fn cmd_run(args: &[String]) -> io::Result<()> {
         [".fq", ".fastq", ".fq.gz", ".fastq.gz"].iter().any(|x| l.ends_with(x))
     };
     let reference = arg(args, "--reference");
-    // paired FASTQ: R1 R2 OUTPREFIX -> the reads of BRCA1/BRCA2 are aligned to OUTPREFIX.bam first
-    match pos.as_slice() {
-        [a, b, p, ..] if is_fq(a) && is_fq(b) => preflight(&[a.as_str(), b.as_str()], reference.as_deref(), p),
-        [i, p, ..] => preflight(&[i.as_str()], reference.as_deref(), p),
-        _ => {}
-    }
     // run log PREFIX.log.jsonl / PREFIX.log.txt (genome.log.v1) from here on
     let fastq_in = matches!(pos.as_slice(), [a, b, _, ..] if is_fq(a) && is_fq(b));
     let out_prefix = match pos.as_slice() {
@@ -231,6 +228,12 @@ fn cmd_run(args: &[String]) -> io::Result<()> {
         _ => "",
     };
     if !out_prefix.is_empty() {
+        // the output folder first, so that also a failed check of the inputs is in the log
+        if let Some(dir) = std::path::Path::new(out_prefix).parent().filter(|d| !d.as_os_str().is_empty()) {
+            if let Err(e) = std::fs::create_dir_all(dir) {
+                errors::fail("BW-E020", &format!("cannot create the output folder {}: {e}", dir.display()));
+            }
+        }
         if let Err(e) = runlog::start(out_prefix) {
             errors::fail("BW-E020", &format!("cannot write the run log {out_prefix}.log.jsonl: {e}"));
         }
@@ -245,6 +248,12 @@ fn cmd_run(args: &[String]) -> io::Result<()> {
             inputs,
             reference.as_deref().map(|r| serde_json::json!({"fasta": runlog::file_info(r), "fai": runlog::file_info(&format!("{r}.fai"))})).unwrap_or_default(),
         );
+    }
+    // paired FASTQ: R1 R2 OUTPREFIX -> the reads of BRCA1/BRCA2 are aligned to OUTPREFIX.bam first
+    match pos.as_slice() {
+        [a, b, p, ..] if is_fq(a) && is_fq(b) => preflight(&[a.as_str(), b.as_str()], reference.as_deref(), p),
+        [i, p, ..] => preflight(&[i.as_str()], reference.as_deref(), p),
+        _ => {}
     }
     let fq_bam;
     let (input, prefix) = match pos.as_slice() {
@@ -417,6 +426,10 @@ fn main() {
         Some("exon-cnv") => cmd_exon_cnv(&args[1..]),
         Some("sv") => cmd_sv(&args[1..]),
         Some("html") => cmd_html(&args[1..]),
+        Some("mcp") => {
+            mcp::run();
+            Ok(())
+        }
         Some("report") => {
             report::run(&args[1..]);
             Ok(())

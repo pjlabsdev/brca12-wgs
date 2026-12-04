@@ -13,6 +13,7 @@ Research use only.
 | `brca12-wgs html PREFIX.json` | [Result page again](html.md) |
 | `brca12-wgs report PREFIX.json [--text de\|en]` | [Report part for Genome](report.md) |
 | `brca12-wgs diag PREFIX` | [Diagnostic package](diag.md) |
+| `brca12-wgs mcp` | [MCP server for agents](mcp.md) |
 | `brca12-wgs coverage BAM` | [Exon coverage](coverage.md) |
 | `brca12-wgs depth BAM chrom:start-end` | [Depth per base](depth.md) |
 | `brca12-wgs exons BAM` | [Exon table](exons.md) |

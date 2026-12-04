@@ -17,6 +17,11 @@
 Run the analysis again with `--trace chrom:pos`; the run log then holds the genotype likelihoods of
 every site within 10 bp and whether it was called.
 
+## Follow a run with an agent
+
+Add the [MCP server](mcp.md) to the agent (`brca12-wgs mcp`); it can start a run, follow it and
+explain the result of a gene, an exon or a position from the run log.
+
 ## Report a bug
 
 `brca12-wgs diag PREFIX` writes `PREFIX.diag.tar` ([diagnostic package](diag.md)) with the run log and
