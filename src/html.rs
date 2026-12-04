@@ -5,6 +5,8 @@
 use serde_json::Value;
 
 pub const SOURCE: &str = "https://github.com/pjlabsdev/brca12-wgs";
+/// ORCID of the author (as in CITATION.cff)
+pub const ORCID: &str = "0009-0001-3351-1179";
 const CSS: &str = include_str!("../assets/page.css");
 // IBM Plex Mono (SIL Open Font License 1.1, assets/fonts/OFL.txt), embedded so the page needs no network
 const FONT400: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-Latin-400.woff2");
@@ -506,7 +508,10 @@ fn render_one(rep: &Value, de: bool) -> String {
     }
     h.push_str(&format!("<p class=\"src\">{}</p><p class=\"src\">{}</p></div>\n", s(&src["clinvar"]), s(&src["gnomad"])));
     h.push_str("</section>\n");
-    h.push_str(&format!("<footer>\n<p>{}: <a href=\"{SOURCE}\">{SOURCE}</a></p>\n<p>{}</p>\n<p>{}</p>\n</footer>\n",
+    let doi = crate::report::DOI;
+    h.push_str(&format!("<footer>\n<p>brca12-wgs {} · Peter Jungwirth, PJ Labs, ORCID <a href=\"https://orcid.org/{ORCID}\">{ORCID}</a> · DOI <a href=\"https://doi.org/{doi}\">{doi}</a> ({})</p>\n<p>{}: Jungwirth P. (2026). brca12-wgs: BRCA1/BRCA2 germline analysis from whole-genome sequencing (GRCh38), version {}. Zenodo. https://doi.org/{doi}</p>\n",
+        s(&rep["version"]), t("alle Versionen", "all versions"), t("Zitieren", "Cite"), s(&rep["version"])));
+    h.push_str(&format!("<p>{}: <a href=\"{SOURCE}\">{SOURCE}</a></p>\n<p>{}</p>\n<p>{}</p>\n</footer>\n",
         t("Quelltext", "Source code"),
         t("Alle Einzelwerte stehen in den Dateien .tsv, .variants.tsv, .exons.tsv, .sv.tsv und .json neben dieser Seite.", "All values are in the files .tsv, .variants.tsv, .exons.tsv, .sv.tsv and .json next to this page."),
         t("Nur für Forschung (RUO). Kein Medizinprodukt. Vor jeder medizinischen Entscheidung sind die Bestätigung in einem akkreditierten Labor und eine humangenetische Beratung nötig.",
@@ -550,6 +555,7 @@ mod tests {
         assert!(p.contains("no finding") && p.contains("coding_depth 30.0"));
         assert!(p.contains("GC-Steigung der Probe: 0,040") && p.contains("GC slope of the sample: 0.040"));
         assert!(!p.contains("NaN") && !p.contains("undefined"));
+        assert!(p.contains("https://doi.org/10.5281/zenodo.24173638") && p.contains("orcid.org/0009-0001-3351-1179"));
     }
 
     #[test]

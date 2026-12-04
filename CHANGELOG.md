@@ -25,7 +25,8 @@
   findings, exon copy-number events, structural variants), the depth per exon with the 20x line, the
   allele fraction of all PASS variants and the exon copy number as log2 deviation with the lines for
   one and three copies; the Details tab shows the automatic decisions with reason and values and the
-  parameters. Uncertain exons are shown by colour and by a dashed outline.
+  parameters. Uncertain exons are shown by colour and by a dashed outline. The footer names the
+  version, the author with ORCID, the DOI of all versions and the citation, as on the kir-wgs page.
 - Result page: the accent colour is the gold of the software report (#a88600; text accent #8a6e00, in the dark scheme #d7af00) instead of terracotta, as in all PJ Labs tools. The result files are unchanged.
 - README: latest release and state of `main`, links to the software report and the research page, new section on brca12-wgs 2.0 (in development) with its measurements, clone address, Delly in the German summary and the licence list, citation with the DOI of all versions.
 - Author ORCID (0009-0001-3351-1179) in `CITATION.cff`, `.zenodo.json`, README, the citation line of the
