@@ -512,17 +512,33 @@ struct Row {
 /// Counts inside `reg`. Matching ran on all records near the genes (like vcfeval's
 /// --evaluation-regions, which allows matches across the region border). A truth record counts
 /// when it lies in the region. A call counts when it lies there, or when it is matched in a group
-/// whose matched truth lies there (vcfeval reports such calls as TP).
+/// with more matched truth than matched calls in the region (vcfeval reports such calls as TP).
 fn evaluate(label: &str, reg: &[Region], truth: &[Record], calls: &[Record], mt: &Matches) -> Vec<Row> {
-    let mut hit = std::collections::HashSet::new();
+    // per group: matched truth inside the region minus matched calls inside; that many matched calls
+    // just outside the region count too (a shifted indel), no more
+    let mut credit: HashMap<usize, i64> = HashMap::new();
     for (i, r) in truth.iter().enumerate() {
         if mt.tm[i] && in_regions(r, reg) {
-            hit.insert(mt.tg[i]);
+            *credit.entry(mt.tg[i]).or_default() += 1;
         }
     }
-    let keep = |r: &Record, matched: bool, g: usize| in_regions(r, reg) || (matched && hit.contains(&g));
+    for (i, r) in calls.iter().enumerate() {
+        if mt.cm[i] && in_regions(r, reg) {
+            *credit.entry(mt.cg[i]).or_default() -= 1;
+        }
+    }
     let ti: Vec<usize> = (0..truth.len()).filter(|&i| in_regions(&truth[i], reg)).collect();
-    let ci: Vec<usize> = (0..calls.len()).filter(|&i| keep(&calls[i], mt.cm[i], mt.cg[i])).collect();
+    let mut ci = Vec::new();
+    for i in 0..calls.len() {
+        if in_regions(&calls[i], reg) {
+            ci.push(i);
+        } else if mt.cm[i] {
+            if let Some(c) = credit.get_mut(&mt.cg[i]).filter(|c| **c > 0) {
+                *c -= 1;
+                ci.push(i);
+            }
+        }
+    }
     let mut rows = Vec::new();
     for (kind, pick) in [("SNV", 0), ("INDEL", 1)] {
         let is = |r: &Record| if pick == 0 { r.snv } else { r.indel };
@@ -795,6 +811,18 @@ mod tests {
     #[test]
     fn different_indel_is_fp_and_fn() {
         assert_eq!(run(&["40 GT G 0/1"], &["40 GTT G 0/1"]), (vec![false], vec![false]));
+    }
+
+    /// a matched call outside the region counts only for a matched truth inside without its own call
+    #[test]
+    fn border_credit_only_for_unpaired_truth() {
+        let (dir, mut fa) = reference();
+        let t = vcf(&dir, "t.vcf", &["2 C G 0/1", "12 G A 0/1"]);
+        let c = vcf(&dir, "c.vcf", &["2 C G 0/1", "3 G A 0/1", "12 G A 0/1"]);
+        let mt = match_records(&t, &c, &mut fa).unwrap();
+        let reg = vec![("chr1".to_string(), 1, 3)];
+        let rows = evaluate("r", &reg, &t, &c, &mt);
+        assert_eq!((rows[0].tp, rows[0].tp_call, rows[0].fp, rows[0].fn_), (1, 1, 1, 0));
     }
 
     #[test]

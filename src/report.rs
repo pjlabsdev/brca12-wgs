@@ -190,7 +190,11 @@ pub fn build(prefix: &str) -> Result<Value, String> {
     let grows: Vec<Value> = genes.iter().map(|g| json!([g["gene"], g["result"], g["small_variants"], g["clinvar_plp"], g["loss_of_function"],
         g["coverage"]["coding_mean_depth"], g["coverage"]["pct20x"], g["coverage"]["uncertain_exons"].as_array().map(|a| a.len()).unwrap_or(0)])).collect();
     let frows: Vec<Value> = variants.iter().filter(|v| v["in_gene_region"] == true && (v["class"] == "pathogenic" || v["class"] == "candidate"))
-        .map(|v| json!([v["gene"], vname(v), v["class"], v["genotype"], v["clinvar"]["significance"]])).collect();
+        .map(|v| {
+            // a pathogenic allele that fails a filter makes the gene a candidate (output::run): same here
+            let class = if v["class"] == "pathogenic" && v["filter"].as_str().is_some_and(|f| f != "PASS") { json!("candidate") } else { v["class"].clone() };
+            json!([v["gene"], vname(v), class, v["genotype"], v["clinvar"]["significance"]])
+        }).collect();
     let mut xs = vec![];
     let mut ys = vec![];
     for gene in ["BRCA1", "BRCA2"] {

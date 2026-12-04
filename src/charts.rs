@@ -174,9 +174,10 @@ pub fn depth_chart(rep: &Value, gene: &str, de: bool) -> String {
 /// for one and three copies and the called segments
 pub fn cnv_chart(rep: &Value, gene: &str, de: bool) -> String {
     let ex = exons_of(rep, gene);
-    let pts: Vec<(usize, f64, i64)> = ex.iter().enumerate().filter_map(|(i, e)| {
+    // copy number None: withheld (the GC gate rejected the profile), shown as unknown, never as two
+    let pts: Vec<(usize, f64, Option<i64>)> = ex.iter().enumerate().filter_map(|(i, e)| {
         let c = &e["copy_number"];
-        Some((i, c["log2_deviation"].as_f64()?, c["copy_number"].as_i64().unwrap_or(2)))
+        Some((i, c["log2_deviation"].as_f64()?, c["copy_number"].as_i64()))
     }).collect();
     if pts.is_empty() {
         return String::new();
@@ -201,9 +202,10 @@ pub fn cnv_chart(rep: &Value, gene: &str, de: bool) -> String {
     s.push_str(&format!("<line class=\"zero\" x1=\"{l}\" y1=\"{y0:.1}\" x2=\"{:.1}\" y2=\"{y0:.1}\"/>", l + pw));
     for (i, d, cn) in &pts {
         let cx = l + (*i as f64 + 0.5) * bw;
-        let cls = if *cn == 2 { "dot ok" } else { "dot call" };
+        let cls = match cn { Some(2) => "dot ok", Some(_) => "dot call", None => "dot unk" };
+        let cn_txt = match cn { Some(c) => c.to_string(), None => (if de { "nicht bestimmt" } else { "not called" }).to_string() };
         s.push_str(&format!("<g><title>{}</title><circle class=\"{cls}\" cx=\"{cx:.1}\" cy=\"{:.1}\" r=\"4.5\"/></g>",
-            esc(&format!("{} {} · log2 {d:.2} · {} {cn}", gene, ex[*i]["label"].as_str().unwrap_or(""), if de { "Kopienzahl" } else { "copy number" })), ax.y(*d)));
+            esc(&format!("{} {} · log2 {d:.2} · {} {cn_txt}", gene, ex[*i]["label"].as_str().unwrap_or(""), if de { "Kopienzahl" } else { "copy number" })), ax.y(*d)));
     }
     for (i, e) in ex.iter().enumerate() {
         s.push_str(&format!("<text class=\"ax\" x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\">{}</text>", l + (i as f64 + 0.5) * bw, h - b + 14.0, short_label(e)));

@@ -112,5 +112,5 @@ svg .intron{stroke:var(--soft-fg);stroke-width:1.4}
 svg .exb.ok,svg .bar.ok{fill:var(--acc);stroke:var(--acc)}svg .exb.unc,svg .bar.unc{fill:color-mix(in srgb,var(--acc) 18%,var(--surface));stroke:var(--warn);stroke-width:1.4;stroke-dasharray:3 2}
 svg .evb.cnv{fill:var(--fg)}svg .evb.sv{fill:var(--soft-fg)}
 svg .fnd.pathogenic{fill:var(--fg)}svg .fnd.candidate{fill:var(--surface);stroke:var(--fg);stroke-width:1.4}
-svg .dot.ok{fill:var(--acc)}svg .dot.call{fill:var(--surface);stroke:var(--fg);stroke-width:1.6}
+svg .dot.ok{fill:var(--acc)}svg .dot.call{fill:var(--surface);stroke:var(--fg);stroke-width:1.6}svg .dot.unk{fill:none;stroke:var(--fg);stroke-width:1;stroke-dasharray:2 2;opacity:.6}
 @media print{figure.fig{box-shadow:none;break-inside:avoid}}

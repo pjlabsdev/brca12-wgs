@@ -426,9 +426,9 @@ fn render_one(rep: &Value, de: bool) -> String {
         let gene = g["gene"].as_str().unwrap_or("");
         let n = nfig();
         h.push_str(&figure(crate::charts::cnv_chart(rep, gene, de), n, &if de {
-            format!("log2-Abweichung der Exontiefe von {gene} vom Mittel von 80 Referenzgenomen (1000 Genomes, 30x). 0: zwei Kopien; Linien: erwartete Werte für eine und drei Kopien. Gefüllte Punkte: zwei Kopien im Hidden-Markov-Modell; hohle Punkte: Exons eines Ereignisses.{} Quelle: exon_copy_number.exons.", gc_note(ecn, true))
+            format!("log2-Abweichung der Exontiefe von {gene} vom Mittel von 80 Referenzgenomen (1000 Genomes, 30x). 0: zwei Kopien; Linien: erwartete Werte für eine und drei Kopien. Gefüllte Punkte: zwei Kopien im Hidden-Markov-Modell; hohle Punkte: Exons eines Ereignisses; gestrichelte Kreise: keine Kopienzahl, weil die GC-Prüfung den Lauf ablehnte.{} Quelle: exon_copy_number.exons.", gc_note(ecn, true))
         } else {
-            format!("log2 deviation of the exon depth of {gene} from the mean of 80 reference genomes (1000 Genomes, 30x). 0: two copies; lines: expected values for one and three copies. Filled dots: two copies in the hidden Markov model; hollow dots: exons of an event.{} Source: exon_copy_number.exons.", gc_note(ecn, false))
+            format!("log2 deviation of the exon depth of {gene} from the mean of 80 reference genomes (1000 Genomes, 30x). 0: two copies; lines: expected values for one and three copies. Filled dots: two copies in the hidden Markov model; hollow dots: exons of an event; dashed circles: no copy number because the GC check rejected the run.{} Source: exon_copy_number.exons.", gc_note(ecn, false))
         }, de));
     }
 
