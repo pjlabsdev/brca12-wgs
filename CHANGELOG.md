@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Application note, figures: lettering of at least 6 pt in print (it was 3.6 to 6 pt); gold, grey and black as in the other PJ Labs reports, nothing told apart by red against green; no frame around a figure; captions as "Figure n: Title." and "Table n:"; panels A, B, C. Figure 1 has straight arrows only, names Delly or Manta and the outputs HTML, Markdown, Excel and JSON; Tables 1 and 7 no longer list a PDF output, and Table 1 names Delly 1.3.3 as the default. Figure 2 places the variant names so that none lies over a line or another name. Figures 3 and 7 have an axis line; figure 7 leaves the counts to Table 5. Figures 2, 3 and 5 stand where they fill the page (13 pages instead of 14). No number changes.
 - `brca12-validate` (Rust, second program of the repository) is the source of the validation
   numbers and replaces `validation/giab_benchmark.py` with RTG vcfeval, bcftools and Python:
   haplotype-aware matching of a call VCF against a truth VCF in the gene loci and exons +/- 20 bp,
