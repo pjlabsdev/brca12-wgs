@@ -486,6 +486,8 @@ Jungwirth P. brca12-wgs: BRCA1/BRCA2 germline analysis from whole-genome sequenc
 version 1.1.1. Zenodo, 2026. https://doi.org/10.5281/zenodo.24173638
 (see also [CITATION.cff](CITATION.cff)).
 
+Author: Peter Jungwirth, PJ Labs, ORCID [0009-0001-3351-1179](https://orcid.org/0009-0001-3351-1179)
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE). The pipeline calls third-party tools that keep their own licences

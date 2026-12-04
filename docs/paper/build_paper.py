@@ -774,7 +774,7 @@ ol.refs {{ font-size: 7.2pt; padding-left: 20pt; line-height: 1.33; }} ol.refs l
 <div class="mast"><div>{LOGO}</div><div class="kind">Software report · preprint<br>Version {esc(version)} · {esc(date)}</div></div>
 
 <h1>brca12-wgs: a reproducible Nextflow pipeline for <i>BRCA1</i>/<i>BRCA2</i> germline analysis from genome, exome and panel sequencing on GRCh38</h1>
-<div class="meta"><strong>Peter Jungwirth, MSc</strong> · PJ Labs, Austria</div>
+<div class="meta"><strong>Peter Jungwirth, MSc</strong> · PJ Labs, Austria · ORCID <a href="https://orcid.org/0009-0001-3351-1179">0009-0001-3351-1179</a></div>
 <div class="small">Software: https://github.com/pjlabsdev/brca12-wgs · DOI: <span id="doi">{esc(doi)}</span> · Licence: MIT</div>
 
 <div class="top">
