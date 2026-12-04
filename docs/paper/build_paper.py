@@ -26,8 +26,11 @@ PATHO = os.path.join(VAL, "pathogenic")
 RES = os.path.join(PATHO, "results")
 
 INK, SUB, LINE, PAPER = "#141413", "#56544C", "#D8D5CC", "#FAF9F5"
-GOLD = "#A57A27"                       # brand mark only, never a chart colour
-OK, BAD, WARN, BLUE, GREY = "#2A7350", "#B3261E", "#8F5B00", "#2F5D8A", "#9A978E"
+# figures use gold and grey with black, as in the other PJ Labs reports; nothing is told apart by
+# red against green
+GOLD, GOLD_T, GREY = "#a88600", "#8a6e00", "#9A978E"
+# lettering of the figures: sizes in units of a 720 wide drawing, 8.6 units are 6 pt in print
+FS, FT, CW = 8.6, 10, 5.16
 MONO = "'IBM Plex Mono', ui-monospace, Menlo, monospace"
 
 LOGO = """<svg xmlns="http://www.w3.org/2000/svg" height="26" viewBox="0 0 600 95" role="img" aria-label="PJ Labs">
@@ -205,9 +208,8 @@ def esc(text):
 
 
 def text(x, y, s, size=8, anchor="start", fill=INK, mono=False, weight=400, italic=False, rotate=None):
-    # figure labels set in IBM Plex Mono throughout; labels that were laid out for a proportional face
-    # are set 15 % smaller so that they keep their width
-    size = size if mono else round(size * 0.85, 2)
+    # figure labels are set in IBM Plex Mono throughout and never below 6 pt in print
+    size = max(size, FS)
     style = f"font-family:{MONO};font-size:{size}px;font-weight:{weight};" + ("font-style:italic;" if italic else "")
     tr = f' transform="rotate({rotate} {x} {y})"' if rotate is not None else ""
     return f'<text x="{x:.1f}" y="{y:.1f}" text-anchor="{anchor}" fill="{fill}" style="{style}"{tr}>{esc(s)}</text>'
@@ -227,77 +229,97 @@ def fmt_bp(n):
 
 # ------------------------------------------------------------------ figure 1: workflow
 def fig_workflow():
-    w, h = 720, 250
+    w, h = 720, 252
     b = []
 
     def box(x, y, bw, bh, title, sub, fill="#FFFFFF", stroke=LINE):
         b.append(f'<rect x="{x}" y="{y}" width="{bw}" height="{bh}" rx="5" fill="{fill}" stroke="{stroke}"/>')
-        b.append(text(x + bw / 2, y + 15, title, 8.5, "middle", mono=True, weight=500))
+        b.append(text(x + bw / 2, y + 16, title, FT, "middle", weight=500))
         for i, line in enumerate(sub):
-            b.append(text(x + bw / 2, y + 27 + 10 * i, line, 7.2, "middle", SUB))
+            b.append(text(x + bw / 2, y + 30 + 11 * i, line, FS, "middle", SUB))
 
     def arrow(x1, y1, x2, y2):
+        # every arrow runs straight, left to right or top to bottom, from box edge to box edge
+        assert x1 == x2 or y1 == y2
         b.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{SUB}" stroke-width="1" marker-end="url(#ah)"/>')
 
     b.append(f'<defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">'
              f'<path d="M0,0 L8,4 L0,8 z" fill="{SUB}"/></marker></defs>')
-    box(8, 96, 100, 48, "Input", ["FASTQ or BAM/CRAM", "WGS, exome, panel"])
-    box(132, 96, 104, 48, "Check + align", ["GRCh38 only", "BWA-MEM, samtools"])
-    arrow(108, 120, 131, 120)
+    box(8, 96, 104, 50, "Input", ["FASTQ or BAM/CRAM", "WGS, exome, panel"])
+    box(136, 96, 104, 50, "Check + align", ["GRCh38 only", "BWA-MEM, samtools"])
+    arrow(112, 121, 135, 121)
     rows = [("Small variants", ["GATK HaplotypeCaller", "or DeepVariant"], 8),
-            ("Structural variants", ["Manta, genes ±1 Mb"], 68),
-            ("Copy number", ["CNVkit +", "exon depth ratios"], 128),
-            ("Coverage", ["mosdepth per exon,", "MAPQ-aware"], 188)]
+            ("Structural variants", ["Delly or Manta,", "genes ±1 Mb"], 70),
+            ("Copy number", ["CNVkit +", "exon depth ratios"], 132),
+            ("Coverage", ["mosdepth per exon,", "MAPQ-aware"], 194)]
+    # the alignment feeds all four layers: one line out of the box, one branch into each layer
+    b.append(f'<polyline points="240,121 254,121" fill="none" stroke="{SUB}" stroke-width="1"/>')
+    b.append(f'<line x1="254" y1="33" x2="254" y2="219" stroke="{SUB}" stroke-width="1"/>')
     for title, sub, y in rows:
-        box(268, y, 128, 48, title, sub)
-        arrow(236, 120, 267, y + 24)
-    box(428, 8, 128, 48, "Annotation", ["VEP 113, MANE Select,", "ClinVar"])
-    arrow(396, 32, 427, 32)
-    box(588, 8, 124, 48, "ACMG/AMP hints", ["ClinGen ENIGMA v1.2,", "single criteria only"])
-    arrow(556, 32, 587, 32)
-    box(588, 128, 124, 48, "Report", ["HTML, Markdown, JSON", "no classification"], fill="#F3F1EA")
-    arrow(650, 56, 650, 127)
-    for y, ty in ((92, 140), (152, 152), (212, 164)):
-        arrow(396, y, 587, ty)
-    b.append(f'<rect x="8" y="176" width="228" height="62" rx="5" fill="none" stroke="{WARN}" stroke-dasharray="3 2"/>')
-    b.append(text(18, 192, "Research use only", 8.5, mono=True, weight=500, fill=WARN))
-    b.append(text(18, 205, "Findings are candidates. Confirmation in an", 7.2, fill=SUB))
-    b.append(text(18, 215, "accredited laboratory (Sanger, MLPA) is required", 7.2, fill=SUB))
-    b.append(text(18, 225, "before any medical interpretation.", 7.2, fill=SUB))
+        box(270, y, 136, 50, title, sub)
+        arrow(254, y + 25, 269, y + 25)
+    box(436, 8, 128, 50, "Annotation", ["VEP 113, MANE Select,", "ClinVar"])
+    arrow(406, 33, 435, 33)
+    box(592, 8, 122, 50, "ACMG/AMP hints", ["ClinGen ENIGMA v1.2,", "single criteria only"])
+    arrow(564, 33, 591, 33)
+    box(592, 80, 122, 164, "Report", ["HTML, Markdown,", "Excel, JSON;", "no classification"], fill="#F3F1EA")
+    arrow(653, 58, 653, 79)
+    for y in (95, 157, 219):
+        arrow(406, y, 591, y)
+    b.append(f'<rect x="8" y="170" width="232" height="74" rx="5" fill="none" stroke="{GOLD}" stroke-dasharray="3 2"/>')
+    b.append(text(18, 187, "Research use only", FT, weight=500, fill=GOLD_T))
+    for i, line in enumerate(("Findings are candidates. Confirmation in", "an accredited laboratory (Sanger, MLPA)",
+                              "is required before any medical", "interpretation.")):
+        b.append(text(18, 201 + 11 * i, line, FS, fill=SUB))
     return svg(w, h, b)
 
 
 # ------------------------------------------------------------------ figure 2: gene maps
+def place_labels(points, right):
+    """Levels for the lollipop labels: no label over another label, a stem or a head.
+
+    points: [(x, label)] -> [(x, label, level, anchor)]; a label sits beside its head at the level of
+    the head, a stem runs from the gene up to that level."""
+    placed = []
+    for x, label in sorted(points, reverse=True):
+        width = len(label) * CW
+        anchor = "end" if x + 6 + width > right + 8 else "start"
+        lx0, lx1 = (x + 6, x + 6 + width) if anchor == "start" else (x - 6 - width, x - 6)
+        level = 0
+        while any((level == pl and lx0 < p1 + 6 and p0 < lx1 + 6)          # label on label
+                  or (p0 - 5 <= x <= p1 + 5 and level >= pl)                # my stem or head on their label
+                  or (lx0 - 5 <= px <= lx1 + 5 and pl >= level)             # their stem or head on my label
+                  for px, pl, p0, p1 in placed):
+            level += 1
+        placed.append((x, level, lx0, lx1))
+        yield x, label, level, anchor
+
+
 def fig_gene_maps(d):
-    w, h = 720, 430
+    w = 720
     b = []
     left, right = 62, 706
-    panels = [("BRCA1", "chr17", 43044295, 43170327, "minus strand, NM_007294.4", 20),
-              ("BRCA2", "chr13", 32315077, 32400268, "plus strand, NM_000059.4", 232)]
-    for gene, chrom, lo, hi, label, top in panels:
+    panels = [("BRCA1", "chr17", 43044295, 43170327, "minus strand, NM_007294.4"),
+              ("BRCA2", "chr13", 32315077, 32400268, "plus strand, NM_000059.4")]
+    top = 8
+    for gene, chrom, lo, hi, label in panels:
         def X(g):
             return left + (g - lo) / (hi - lo) * (right - left)
-        axis = top + 78
-        b.append(text(8, top + 8, gene, 10, mono=True, weight=500, italic=True))
-        b.append(text(left, top + 8, f"{chrom}:{lo:,}–{hi:,} · {label}", 7.2, fill=SUB))
+        b.append(text(8, top + 10, gene, FT, weight=500, italic=True))
+        b.append(text(left, top + 10, f"{chrom}:{lo:,}–{hi:,} · {label}", FS, fill=SUB))
         # real carriers (lollipops)
         seen = {}
         for c in d.carrier_table:
             if c["gene"] == gene:
                 seen.setdefault((int(c["pos"]), c["hgvs_c"]), 0)
                 seen[(int(c["pos"]), c["hgvs_c"])] += 1
-        placed = []
-        for i, ((pos, name), n) in enumerate(sorted(seen.items())):
-            x = X(pos)
-            level = 0
-            while any(abs(x - px) < 62 and level == pl for px, pl in placed):
-                level += 1
-            placed.append((x, level))
+        lollies = list(place_labels([(X(pos), name + (f" (×{n})" if n > 1 else "")) for (pos, name), n in seen.items()], right))
+        axis = top + 48 + 14 * max([lv for _, _, lv, _ in lollies], default=0)
+        for x, name, level, anchor in lollies:
             y = axis - 26 - 14 * level
-            b.append(f'<line x1="{x:.1f}" y1="{axis - 7}" x2="{x:.1f}" y2="{y + 3:.1f}" stroke="{BAD}" stroke-width="0.9"/>')
-            b.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.2" fill="{BAD}"/>')
-            anchor = "end" if x > right - 90 else "start"
-            b.append(text(x + (5 if anchor == "start" else -5), y + 2.6, name + (f" (×{n})" if n > 1 else ""), 6.8, anchor, mono=True))
+            b.append(f'<line x1="{x:.1f}" y1="{axis - 7}" x2="{x:.1f}" y2="{y + 3:.1f}" stroke="{GOLD}" stroke-width="0.9"/>')
+            b.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.2" fill="{GOLD}"/>')
+            b.append(text(x + (6 if anchor == "start" else -6), y + 3, name, FS, anchor))
         # gene body and exons
         b.append(f'<line x1="{left}" y1="{axis}" x2="{right}" y2="{axis}" stroke="{INK}" stroke-width="1"/>')
         for number, start, end in d.exons[gene]:
@@ -306,55 +328,60 @@ def fig_gene_maps(d):
         first = min(d.exons[gene], key=lambda e: e[0])
         last = max(d.exons[gene], key=lambda e: e[0])
         for number, start, end in (first, last):
-            b.append(text(X((start + end) / 2), axis + 16, f"ex {number}", 6.5, "middle", SUB, mono=True))
-        # spiked small variants
-        y0 = axis + 24
-        for e in d.small_events:
-            if e["gene"] == gene:
-                x = X(int(e["pos"]))
-                colour = BLUE if e["kind"] == "SNV" else (OK if e["kind"] == "INS" else WARN)
-                b.append(f'<line x1="{x:.1f}" y1="{y0}" x2="{x:.1f}" y2="{y0 + 9}" stroke="{colour}" stroke-width="0.8"/>')
-        b.append(text(8, y0 + 8, "spike-in", 6.8, fill=SUB))
-        # large spiked events
-        y1 = y0 + 18
-        rows = [e for e in d.large_events if e["gene"] == gene]
-        rows.sort(key=lambda e: -int(e["size"]))
-        for i, e in enumerate(rows):
-            y = y1 + 9 * i
-            start, end = int(e["start"]), int(e["end"])
-            x1, x2 = X(max(lo - (hi - lo) * 0.03, start)), X(min(hi + (hi - lo) * 0.03, end))
-            colour = OK if e["kind"] == "LDUP" else (BAD if e["kind"] == "LDEL" else INK)
-            if e["kind"] == "ALU":
-                b.append(f'<path d="M{x1 - 3:.1f},{y:.1f} L{x1 + 3:.1f},{y:.1f} L{x1:.1f},{y + 6:.1f} z" fill="{INK}"/>')
-                lab = "Alu insertion, exon 3"
-            else:
-                b.append(f'<rect x="{x1:.1f}" y="{y:.1f}" width="{max(2.2, x2 - x1):.1f}" height="5" fill="{colour}" opacity="0.8"/>')
-                lab = ("dup " if e["kind"] == "LDUP" else "del ") + fmt_bp(int(e["size"]))
-            lx = x2 + 4 if x2 < right - 80 else x1 - 4
-            b.append(text(lx, y + 5, lab, 6.5, "start" if x2 < right - 80 else "end", SUB, mono=True))
+            b.append(text(X((start + end) / 2), axis + 27, f"ex {number}", FS, "middle", SUB))
         # real SVs
         for s in d.sv_sites:
             if s["gene"] == gene:
                 x = X(int(s["pos"]))
                 b.append(f'<path d="M{x:.1f},{axis + 8} l-3.5,7 l7,0 z" fill="none" stroke="{INK}" stroke-width="0.9"/>')
-    ly = h - 14
-    items = [("circle", BAD, "pathogenic variant, real carrier (1000 Genomes)"), ("tick", BLUE, "spiked SNV"),
-             ("tick", WARN, "spiked deletion ≤ 40 bp"), ("tick", OK, "spiked insertion ≤ 25 bp"),
-             ("bar", BAD, "spiked large deletion"), ("bar", OK, "spiked tandem duplication"),
+        # spiked small variants
+        y0 = axis + 34
+        for e in d.small_events:
+            if e["gene"] == gene:
+                x = X(int(e["pos"]))
+                colour = INK if e["kind"] == "SNV" else (GOLD if e["kind"] == "INS" else GREY)
+                b.append(f'<line x1="{x:.1f}" y1="{y0}" x2="{x:.1f}" y2="{y0 + 9}" stroke="{colour}" stroke-width="0.8"/>')
+        b.append(text(8, y0 + 8, "spike-in", FS, fill=SUB))
+        # large spiked events
+        y1 = y0 + 24
+        rows = [e for e in d.large_events if e["gene"] == gene]
+        rows.sort(key=lambda e: -int(e["size"]))
+        for i, e in enumerate(rows):
+            y = y1 + 11 * i
+            start, end = int(e["start"]), int(e["end"])
+            x1, x2 = X(max(lo - (hi - lo) * 0.03, start)), X(min(hi + (hi - lo) * 0.03, end))
+            if e["kind"] == "ALU":
+                b.append(f'<path d="M{x1 - 3:.1f},{y:.1f} L{x1 + 3:.1f},{y:.1f} L{x1:.1f},{y + 6:.1f} z" fill="{INK}"/>')
+                lab = "Alu insertion, exon 3"
+            else:
+                b.append(f'<rect x="{x1:.1f}" y="{y:.1f}" width="{max(2.2, x2 - x1):.1f}" height="5" fill="{GOLD if e["kind"] == "LDUP" else INK}"/>')
+                lab = ("dup " if e["kind"] == "LDUP" else "del ") + fmt_bp(int(e["size"]))
+            after = x2 + 6 + len(lab) * CW < right
+            if not after and x1 - 5 - len(lab) * CW < 4:
+                # an event over the whole locus: its label stands above the bar, not beside it
+                b.append(text(right, y - 2, lab, FS, "end", SUB))
+            else:
+                b.append(text(x2 + 5 if after else x1 - 5, y + 6, lab, FS, "start" if after else "end", SUB))
+        top = y1 + 11 * len(rows) + 14
+    items = [("circle", GOLD, "pathogenic variant, real carrier (1000 Genomes)"), ("tick", INK, "spiked SNV"),
+             ("tick", GREY, "spiked deletion ≤ 40 bp"), ("tick", GOLD, "spiked insertion ≤ 25 bp"),
+             ("bar", INK, "spiked large deletion"), ("bar", GOLD, "spiked tandem duplication"),
              ("tri", INK, "real SV (1000 Genomes)")]
-    x = 8
+    x, ly = 8, top + 8
     for kind, colour, label in items:
+        if x + 12 + len(label) * CW > w - 6:
+            x, ly = 8, ly + 14
         if kind == "circle":
             b.append(f'<circle cx="{x + 3}" cy="{ly - 3}" r="3" fill="{colour}"/>')
         elif kind == "tick":
-            b.append(f'<line x1="{x + 3}" y1="{ly - 7}" x2="{x + 3}" y2="{ly + 1}" stroke="{colour}" stroke-width="1.2"/>')
+            b.append(f'<line x1="{x + 3}" y1="{ly - 8}" x2="{x + 3}" y2="{ly + 1}" stroke="{colour}" stroke-width="1.2"/>')
         elif kind == "bar":
-            b.append(f'<rect x="{x}" y="{ly - 5}" width="8" height="4" fill="{colour}" opacity="0.8"/>')
+            b.append(f'<rect x="{x}" y="{ly - 6}" width="8" height="5" fill="{colour}"/>')
         else:
             b.append(f'<path d="M{x + 4},{ly - 7} l-3.5,7 l7,0 z" fill="none" stroke="{colour}" stroke-width="0.9"/>')
-        b.append(text(x + 11, ly, label, 6.6, fill=SUB))
-        x += 17 + len(label) * 3.25
-    return svg(w, h, b)
+        b.append(text(x + 12, ly, label, FS, fill=SUB))
+        x += 28 + len(label) * CW
+    return svg(w, ly + 8, b)
 
 
 # ------------------------------------------------------------------ figure 3: recall by class
@@ -410,89 +437,91 @@ def recall_rows(d):
 
 def fig_recall(d):
     rows = recall_rows(d)
-    w, rh, top = 720, 15.5, 26
-    h = top + rh * len(rows) + 30
+    w, rh, top = 720, 15.5, 28
+    yb = top + rh * len(rows)
+    h = yb + 36
     b = []
-    x0, x1 = 400, 630
+    xg, xl, x0, x1, xr = 8, 182, 450, 640, 712
 
     def X(p):
         return x0 + p * (x1 - x0)
 
     for p in (0, 0.25, 0.5, 0.75, 1.0):
-        b.append(f'<line x1="{X(p):.1f}" y1="{top - 6}" x2="{X(p):.1f}" y2="{top + rh * len(rows)}" stroke="{LINE}" stroke-width="0.6"/>')
-        b.append(text(X(p), top + rh * len(rows) + 12, f"{p:.2f}".rstrip("0").rstrip(".") if p not in (0, 1) else str(int(p)), 7, "middle", SUB, mono=True))
-    b.append(text((x0 + x1) / 2, top + rh * len(rows) + 25, "Fraction detected (95 % Wilson interval)", 7.5, "middle", SUB))
-    b.append(text(8, top - 12, "Data set", 7.5, fill=SUB))
-    b.append(text(196, top - 12, "Variant class", 7.5, fill=SUB))
-    b.append(text(706, top - 12, "found / total", 7.5, "end", SUB))
+        b.append(f'<line x1="{X(p):.1f}" y1="{top - 6}" x2="{X(p):.1f}" y2="{yb + 4}" stroke="{LINE}" stroke-width="0.6"/>')
+        b.append(text(X(p), yb + 15, f"{p:.2f}".rstrip("0").rstrip(".") if p not in (0, 1) else str(int(p)), FS, "middle", SUB))
+    b.append(f'<line x1="{x0}" y1="{yb}" x2="{x1}" y2="{yb}" stroke="{LINE}" stroke-width="1"/>')
+    b.append(text((x0 + x1) / 2, yb + 30, "fraction detected (95 % Wilson interval)", FS, "middle", SUB))
+    b.append(text(xg, top - 12, "Data set", FS, fill=SUB))
+    b.append(text(xl, top - 12, "Variant class", FS, fill=SUB))
+    b.append(text(xr, top - 12, "found / total", FS, "end", SUB))
     for i, (group, label, k, n) in enumerate(rows):
         y = top + rh * i + rh / 2
         if group:
             if i:
-                b.append(f'<line x1="8" y1="{y - rh / 2:.1f}" x2="706" y2="{y - rh / 2:.1f}" stroke="{LINE}" stroke-width="0.6"/>')
-            b.append(text(8, y + 2.6, group, 7.6, weight=500))
-        b.append(text(196, y + 2.6, label, 7.6))
+                b.append(f'<line x1="{xg}" y1="{y - rh / 2:.1f}" x2="{xr}" y2="{y - rh / 2:.1f}" stroke="{LINE}" stroke-width="0.6"/>')
+            b.append(text(xg, y + 3, group, FS, weight=500))
+        b.append(text(xl, y + 3, label, FS))
         lo, hi = wilson(k, n)
-        colour = OK if k == n else (WARN if k / n >= 0.5 else BAD)
+        # all found: gold; partly found: black. The position says the same, so no reading by colour alone.
+        colour = GOLD if k == n else INK
         b.append(f'<line x1="{X(lo):.1f}" y1="{y:.1f}" x2="{X(hi):.1f}" y2="{y:.1f}" stroke="{colour}" stroke-width="1.4"/>')
         b.append(f'<circle cx="{X(k / n):.1f}" cy="{y:.1f}" r="3" fill="{colour}"/>')
-        b.append(text(706, y + 2.6, f"{k} / {n}", 7.6, "end", mono=True))
+        b.append(text(xr, y + 3, f"{k} / {n}", FS, "end"))
     return svg(w, h, b)
 
 
 # ------------------------------------------------------------------ figure 7: low allele fractions
 def fig_mosaic(d):
     mos = [m for m in d.mosaic if m["spikedEvents"]]
-    w, top, bh, gap = 720, 18, 15, 7
-    x0, x1 = 90, 600
-    h = top + len(mos) * (bh + gap) + 34
+    w, top, bh, gap = 720, 20, 15, 7
+    x0, x1 = 96, 620
+    yb = top + len(mos) * (bh + gap)
+    h = yb + 56
     b = []
     for p in (0, 0.25, 0.5, 0.75, 1.0):
         x = x0 + p * (x1 - x0)
-        b.append(f'<line x1="{x:.1f}" y1="{top - 4}" x2="{x:.1f}" y2="{top + len(mos) * (bh + gap)}" stroke="{LINE}" stroke-width="0.6"/>')
-        b.append(text(x, top + len(mos) * (bh + gap) + 11, f"{p * 100:.0f} %", 7, "middle", SUB, mono=True))
-    b.append(text((x0 + x1) / 2, top + len(mos) * (bh + gap) + 24, "Share of spiked variants", 7.5, "middle", SUB))
-    b.append(text(8, top - 6, "Allele fraction", 7.5, fill=SUB))
+        b.append(f'<line x1="{x:.1f}" y1="{top - 4}" x2="{x:.1f}" y2="{yb + 4}" stroke="{LINE}" stroke-width="0.6"/>')
+        b.append(text(x, yb + 15, f"{p * 100:.0f}", FS, "middle", SUB))
+    b.append(f'<line x1="{x0}" y1="{yb}" x2="{x1}" y2="{yb}" stroke="{LINE}" stroke-width="1"/>')
+    b.append(text((x0 + x1) / 2, yb + 30, "share of the spiked variants, %", FS, "middle", SUB))
+    b.append(text(8, top - 8, "Allele fraction", FS, fill=SUB))
+    parts = (("mosaic candidate", "reportedAsMosaicCandidate", GOLD), ("germline caller", "calledByGermlineCaller", INK), ("not reported", None, GREY))
     for i, m in enumerate(mos):
         y = top + i * (bh + gap)
         n = m["spikedEvents"]
-        parts = ((m["reportedAsMosaicCandidate"], BLUE), (m["calledByGermlineCaller"], OK), (n - m["reportedEither"], GREY))
         x = x0
-        for k, colour in parts:
+        for _, key, colour in parts:
+            k = m[key] if key else n - m["reportedEither"]
             wd = k / n * (x1 - x0)
-            if wd > 0:
-                b.append(f'<rect x="{x:.1f}" y="{y}" width="{wd:.1f}" height="{bh}" fill="{colour}"/>')
-                if wd > 18:
-                    b.append(text(x + wd / 2, y + bh / 2 + 2.6, str(k), 7.2, "middle", "#FFFFFF", mono=True))
+            b.append(f'<rect x="{x:.1f}" y="{y}" width="{wd:.1f}" height="{bh}" fill="{colour}"/>')
             x += wd
-        b.append(text(8, y + bh / 2 + 2.6, f"{m['spikedAlleleFraction'] * 100:.0f} %", 7.6, mono=True))
-        b.append(text(x1 + 8, y + bh / 2 + 2.6, f"{m['reportedEither']} / {n} reported", 7.4, mono=True))
+        b.append(text(8, y + bh / 2 + 3, f"{m['spikedAlleleFraction'] * 100:.0f} %", FS))
+        # the counts are in Table 5; the figure gives the denominator only
+        b.append(text(x1 + 8, y + bh / 2 + 3, f"n = {n}", FS, fill=SUB))
     lx = x0
-    for label, colour in (("mosaic candidate", BLUE), ("germline caller", OK), ("not reported", GREY)):
-        b.append(f'<rect x="{lx}" y="{h - 9}" width="8" height="8" fill="{colour}"/>')
-        b.append(text(lx + 12, h - 2, label, 7.2))
-        lx += 110
-    return svg(w, h + 2, b)
+    for label, _, colour in parts:
+        b.append(f'<rect x="{lx}" y="{h - 11}" width="8" height="8" fill="{colour}"/>')
+        b.append(text(lx + 12, h - 4, label, FS))
+        lx += 34 + len(label) * CW
+    return svg(w, h, b)
 
 
 # ------------------------------------------------------------------ figure 4: large events per caller
 def fig_large(d):
     events = sorted(d.large(), key=lambda e: e["size"])
     before = {(e["sample"], e["gene"]): e for e in d.large("before")}
-    cols = [("Manta", "manta"), ("CNVkit 1.0.2", "cnv_before"), ("CNVkit 1.1.0", "cnvkit"),
-            ("Exon depth hint", "hint"), ("Small-variant caller", "smallVariantCaller")]
+    cols = [(["Manta"], "manta"), (["CNVkit", "before fix"], "cnv_before"), (["CNVkit", "after fix"], "cnvkit"),
+            (["Exon depth", "hint"], "hint"), (["Small-variant", "caller"], "smallVariantCaller")]
+    colx = (438, 498, 560, 622, 684)
     w, rh, top = 720, 16, 44
-    h = top + rh * len(events) + 34
+    h = top + rh * len(events) + 36
     b = []
-    cx0, cw = 392, 64
-    b.append(text(8, top - 10, "Spiked event (heterozygous)", 7.5, fill=SUB))
-    b.append(text(300, top - 10, "Size", 7.5, "end", SUB))
-    for j, (name, _) in enumerate(cols):
-        words = name.split(" ")
-        if len(words) > 2:
-            words = [" ".join(words[:-1]), words[-1]]
-        for i, wd in enumerate(words if len(name) > 11 else [name]):
-            b.append(text(cx0 + cw * j, top - 20 + 10 * i + (10 if len(name) <= 11 else 0), wd, 7.2, "middle", SUB))
+    xn, xs = 145, 404
+    b.append(text(8, top - 10, "Spiked event (heterozygous)", FS, fill=SUB))
+    b.append(text(xs, top - 10, "Size", FS, "end", SUB))
+    for j, (words, _) in enumerate(cols):
+        for i, wd in enumerate(words):
+            b.append(text(colx[j], top - 21 + 11 * (i + 2 - len(words)), wd, FS, "middle", SUB))
     for i, e in enumerate(events):
         y = top + rh * i + rh / 2
         if i % 2 == 0:
@@ -501,41 +530,37 @@ def fig_large(d):
         note = e["note"].split(",")[0].split(";")[0]
         note = re.sub(r" \(legacy exon \d+\)", "", note)
         note = note.replace("deletion of ", "").replace("tandem duplication of ", "").replace("Alu insertion in ", "")
-        b.append(text(8, y + 2.6, f"{e['gene']}  {kind}", 7.6, mono=True))
-        b.append(text(150, y + 2.6, note[:44], 6.0, fill=SUB))
-        b.append(text(300, y + 2.6, fmt_bp(e["size"]), 7.6, "end", mono=True))
-        # size bar on log scale
-        bx0, bx1 = 306, 356
-        frac = (math.log10(e["size"]) - 2) / (math.log10(135000) - 2)
-        b.append(f'<rect x="{bx0}" y="{y - 2:.1f}" width="{max(1.5, frac * (bx1 - bx0)):.1f}" height="4" fill="{GREY}"/>')
+        assert xn + len(note) * CW < xs - 46, note
+        b.append(text(8, y + 3, f"{e['gene']}  {kind}", FS))
+        b.append(text(xn, y + 3, note, FS, fill=SUB))
+        b.append(text(xs, y + 3, fmt_bp(e["size"]), FS, "end"))
         ratios = [v for v in e.get("affectedExonDepthRatios", {}).values() if v is not None]
-        deviates = [v for v in ratios if (v < 0.65 if e["kind"] == "LDEL" else v > 1.35)]
         state = {"manta": bool(e["manta"]), "cnvkit": bool(e["cnvkit"]),
                  "cnv_before": bool(before.get((e["sample"], e["gene"]), {}).get("cnvkit")),
                  "hint": bool(e["exonDosageHints"]), "smallVariantCaller": bool(e["smallVariantCaller"])}
         applicable = {"manta": True, "cnvkit": e["kind"] != "ALU", "cnv_before": e["kind"] != "ALU",
                       "hint": bool(ratios) and e["kind"] != "ALU", "smallVariantCaller": e["size"] <= 400}
         for j, (_, key) in enumerate(cols):
-            x = cx0 + cw * j
+            x = colx[j]
             if not applicable[key]:
-                b.append(text(x, y + 2.6, "n/a", 6.8, "middle", GREY))
+                b.append(text(x, y + 3, "n/a", FS, "middle", SUB))
             elif state[key]:
-                b.append(f'<circle cx="{x}" cy="{y:.1f}" r="4.2" fill="{OK}"/>')
+                b.append(f'<circle cx="{x}" cy="{y:.1f}" r="4.2" fill="{GOLD}"/>')
                 b.append(f'<path d="M{x - 2.2},{y:.1f} l1.6,1.8 l2.9,-3.4" fill="none" stroke="#fff" stroke-width="1.1"/>')
             else:
-                b.append(f'<circle cx="{x}" cy="{y:.1f}" r="4.2" fill="none" stroke="{BAD}" stroke-width="1.1"/>')
+                b.append(f'<circle cx="{x}" cy="{y:.1f}" r="4.2" fill="none" stroke="{INK}" stroke-width="1.1"/>')
     yb = top + rh * len(events) + 14
     for j, (_, key) in enumerate(cols):
-        x = cx0 + cw * j
+        x = colx[j]
         if key == "cnv_before":
             k = sum(1 for e in events if before.get((e["sample"], e["gene"]), {}).get("cnvkit"))
         elif key == "hint":
             k = sum(1 for e in events if e["exonDosageHints"])
         else:
             k = sum(1 for e in events if e.get(key))
-        b.append(text(x, yb, f"{k} / {len(events)}", 7.6, "middle", mono=True, weight=500))
-    b.append(text(8, yb, "Detected", 7.6, weight=500))
-    b.append(text(8, yb + 13, "Filled: reported with the correct type at the spiked position. Open: not reported. Size bar on a log scale.", 6.8, fill=SUB))
+        b.append(text(x, yb, f"{k} / {len(events)}", FS, "middle", weight=500))
+    b.append(text(8, yb, "Detected", FS, weight=500))
+    b.append(text(8, yb + 15, "Filled: reported with the correct type at the spiked position. Open: not reported.", FS, fill=SUB))
     return svg(w, h, b)
 
 
@@ -561,22 +586,22 @@ def fig_depth(d):
             v = max(-2.0, min(1.2, v))
             return y1 - (v + 2.0) / 3.2 * (y1 - y0)
 
-        title = rows[0]["title"]
+        title = rows[0]["title"][0].upper() + rows[0]["title"][1:]      # panels are named A, B, C
         b.append(text(left, top + 6, title, 7.6, weight=500))
         for v in (-2, -1, 0, 1):
             b.append(f'<line x1="{left}" y1="{Y(v):.1f}" x2="{right}" y2="{Y(v):.1f}" stroke="{LINE}" stroke-width="0.6"/>')
             b.append(text(left - 5, Y(v) + 2.5, str(v), 6.8, "end", SUB, mono=True))
-        b.append(f'<line x1="{left}" y1="{Y(-1):.1f}" x2="{right}" y2="{Y(-1):.1f}" stroke="{BAD}" stroke-width="0.6" stroke-dasharray="3 2"/>')
+        b.append(f'<line x1="{left}" y1="{Y(-1):.1f}" x2="{right}" y2="{Y(-1):.1f}" stroke="{INK}" stroke-width="0.6" stroke-dasharray="3 2"/>')
         ev_s, ev_e = int(rows[0]["event_start"]), int(rows[0]["event_end"])
         if ev_e > ev_s:
-            b.append(f'<rect x="{X(ev_s):.1f}" y="{y0}" width="{X(ev_e) - X(ev_s):.1f}" height="{y1 - y0}" fill="{BAD}" opacity="0.08"/>')
+            b.append(f'<rect x="{X(ev_s):.1f}" y="{y0}" width="{X(ev_e) - X(ev_s):.1f}" height="{y1 - y0}" fill="{GOLD}" opacity="0.14"/>')
         gs, ge = int(rows[0]["gene_start"]), int(rows[0]["gene_end"])
         b.append(f'<line x1="{X(gs):.1f}" y1="{y1 + 6}" x2="{X(ge):.1f}" y2="{y1 + 6}" stroke="{INK}" stroke-width="3"/>')
         b.append(text(X((gs + ge) / 2), y1 + 17, rows[0]["gene"], 7, "middle", italic=True))
         for r in rows:
             v = float(r["log2"])
             inside = ev_s <= (int(r["start"]) + int(r["end"])) / 2 <= ev_e
-            b.append(f'<circle cx="{X((int(r["start"]) + int(r["end"])) / 2):.1f}" cy="{Y(v):.1f}" r="1.1" fill="{BAD if inside else GREY}"/>')
+            b.append(f'<circle cx="{X((int(r["start"]) + int(r["end"])) / 2):.1f}" cy="{Y(v):.1f}" r="1.1" fill="{GOLD if inside else GREY}"/>')
         b.append(text(right, y1 + 17, f"{rows[0]['chrom']}:{lo / 1e6:.2f}–{hi / 1e6:.2f} Mb", 6.8, "end", SUB, mono=True))
     b.append(text(10, 12 + ph * len(panels) / 2, "log2 depth ratio (1 kb bins)", 7.2, "middle", SUB, rotate=-90))
     return svg(w, h, b)
@@ -591,8 +616,8 @@ def fig_alu(d):
         g = r["panelGenotype"]
         return "0|0" if g == "0|0" else "hom" if g == "1|1" else "het"
 
-    w, h = 720, 196
-    left, right, top, bottom = 58, 560, 16, 150
+    w, h = 720, 236
+    left, right, top, bottom = 58, 560, 16, 190
     b = []
 
     def Y(v):
@@ -614,17 +639,17 @@ def fig_alu(d):
             x = cx + ((j + 0.5) / n - 0.5) * step * 0.72
             y = Y(r["readsAtSite"]["clippedAtSite"] / r["readsAtSite"]["reads"])
             rare = r["site"] == "HGSV_181052"
-            fill = BLUE if r["readEndSignal"] else "#FFFFFF"
-            stroke = BLUE if r["readEndSignal"] else (BAD if key != "0|0" else GREY)
+            fill = GOLD if r["readEndSignal"] else "#FFFFFF"
+            stroke = GOLD if r["readEndSignal"] else (INK if key != "0|0" else GREY)
             if rare:
                 b.append(f'<rect x="{x - 2.6:.1f}" y="{y - 2.6:.1f}" width="5.2" height="5.2" fill="{fill}" stroke="{stroke}" stroke-width="1"/>')
             else:
                 b.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.8" fill="{fill}" stroke="{stroke}" stroke-width="1"/>')
             if key != "0|0" and not r["readEndSignal"]:
-                b.append(text(x + 5, y + 2.5, r["sample"], 6.4, "start", BAD, mono=True))
+                b.append(text(x + 5, y + 2.5, r["sample"], 6.4, "start", INK, mono=True))
     lx, ly = right + 14, top + 40
-    for k, (shape, fill, stroke, lab) in enumerate((("c", BLUE, BLUE, "signature reported"), ("c", "#FFFFFF", GREY, "no signature, panel 0|0"),
-                                                    ("c", "#FFFFFF", BAD, "no signature, panel carrier"),
+    for k, (shape, fill, stroke, lab) in enumerate((("c", GOLD, GOLD, "signature reported"), ("c", "#FFFFFF", GREY, "no signature, panel 0|0"),
+                                                    ("c", "#FFFFFF", INK, "no signature, carrier"),
                                                     ("c", "#FFFFFF", SUB, "circle: chr13:32,348,302"), ("r", "#FFFFFF", SUB, "square: chr13:32,392,272"))):
         y = ly + 12 * k
         if shape == "c":
@@ -747,11 +772,10 @@ p {{ margin: 0 0 5.5pt; text-align: justify; hyphens: auto; }}
 .summary p {{ font-size: 7.8pt; }}
 .highlights {{ background: #F3F1EA; border-radius: 5px; padding: 7pt 9pt; margin-top: 6pt; font-size: 7.6pt; line-height: 1.38; }}
 .highlights h2 {{ margin: 0 0 4pt; font-size: 9pt; }} .highlights ul {{ margin: 0; padding-left: 11pt; column-count: 2; column-gap: 6mm; }} .highlights li {{ margin-bottom: 3pt; break-inside: avoid; }}
-.ruo {{ border: 1px solid {WARN}; border-left-width: 3px; border-radius: 4px; padding: 5pt 8pt; font-size: 7.6pt; margin: 6pt 0 8pt; }}
-.ruo strong {{ font-family: {MONO}; font-weight: 500; color: {WARN}; }}
+.ruo {{ border: 1px solid {GOLD}; border-left-width: 3px; border-radius: 4px; padding: 5pt 8pt; font-size: 7.6pt; margin: 6pt 0 8pt; }}
+.ruo strong {{ font-family: {MONO}; font-weight: 500; color: {GOLD_T}; }}
 .cols {{ column-count: 2; column-gap: 6mm; }}
 figure {{ margin: 8pt 1px 9pt; break-inside: avoid; column-span: all; }}
-figure .frame {{ border: 1px solid {LINE}; border-radius: 5px; padding: 6pt; background: #FFFFFF; }}
 figcaption, caption {{ font-size: 7.4pt; line-height: 1.35; color: {INK}; text-align: left; margin-top: 4pt; }}
 figcaption strong, caption strong {{ font-family: {MONO}; font-weight: 500; }}
 table {{ border-collapse: collapse; width: 100%; font-size: 7.2pt; margin: 4pt 0 9pt; break-inside: avoid; }}
@@ -805,24 +829,24 @@ ol.refs {{ font-size: 7.2pt; padding-left: 20pt; line-height: 1.33; }} ol.refs l
 <p>Whole-genome sequencing (WGS) captures all of these variant classes in a single assay, but extracting a reliable gene-level result requires several specialised tools, consistent coordinates and explicit statements about where the data are not sufficient. Openly available workflows such as BRCA-analyzer [@brcaanalyzer] were developed for amplicon panels on GRCh37/hg19, depend on licence-restricted annotation and do not report copy-number or structural variants. General-purpose germline pipelines such as Sarek [@sarek] cover WGS but are not tailored to a concise, gene-focused report with exon-level coverage and conservative interpretation hints. Because many laboratories sequence exomes or gene panels rather than genomes, the same report should also be available for targeted data.</p>
 <p><i>brca12-wgs</i> addresses this gap with three design goals: (i) GRCh38 only, with automatic rejection of other assemblies; (ii) separate, traceable evidence layers for small variants, copy-number candidates, structural variants and coverage; and (iii) reproducibility through pinned software environments, recorded tool versions and a verbatim command log.</p>
 
-<figure><div class="frame">{fig_workflow()}</div>
-<figcaption><strong>Figure 1. Workflow.</strong> Reads are checked against GRCh38 and aligned. Four evidence layers are computed independently and kept separate in the report. Hints on single ACMG/AMP criteria are attached to annotated small variants; no combination rule is applied.</figcaption></figure>
+<figure>{fig_workflow()}
+<figcaption>Figure 1: <strong>Workflow.</strong> Reads are checked against GRCh38 and aligned. Four evidence layers are computed independently and kept separate in the report. Hints on single ACMG/AMP criteria are attached to annotated small variants; no combination rule is applied.</figcaption></figure>
 
 <h2>2 Implementation</h2>
 <p>The pipeline is written in Nextflow DSL2 [@nextflow] and runs locally with conda environments, a Docker or Singularity image, or tools on the system path (Figure 1, Table 1).</p>
 
-<table><caption><strong>Table 1.</strong> Processes, tools and outputs.</caption>
+<table><caption>Table 1: Processes, tools and outputs.</caption>
 <tr><th>Step</th><th>Tool (pinned version)</th><th>Purpose</th></tr>
 <tr><td>Input check</td><td>Python</td><td>GRCh38 detection from chr13/chr17 lengths; region and exon BED harmonisation</td></tr>
 <tr><td>Alignment</td><td>BWA-MEM 0.7.18 [@bwa], samtools 1.21 [@samtools]</td><td>Alignment, fixmate, sort, duplicate marking (not for amplicons), primer clipping with <code>ampliconclip</code></td></tr>
 <tr><td>Read QC</td><td>samtools stats, mosdepth</td><td>Mapping, pairing, duplicates, error rate; per target depth, uniformity, fold-80, on-target reads</td></tr>
 <tr><td>SNVs/indels</td><td>GATK 4.6.1.0 HaplotypeCaller [@gatk] or DeepVariant [@deepvariant]</td><td>Calling in both genes ± 200 bp</td></tr>
 <tr><td>Mosaic candidates</td><td>GATK Mutect2 [@mutect2] (optional)</td><td>Calls at 2–30 % allele fraction not made by the germline caller</td></tr>
-<tr><td>Structural variants</td><td>Manta 1.6.0 [@manta]</td><td>Breakpoints within ± 1 Mb of both genes</td></tr>
+<tr><td>Structural variants</td><td>Delly 1.3.3 [@delly] (default) or Manta 1.6.0 [@manta]</td><td>Breakpoints within ± 1 Mb of both genes</td></tr>
 <tr><td>Copy number</td><td>CNVkit 0.9.11 [@cnvkit]</td><td>WGS, hybrid or amplicon mode, flat or pooled reference; per-exon depth ratios</td></tr>
 <tr><td>Annotation</td><td>Ensembl VEP 113 [@vep], bcftools</td><td>MANE Select [@mane], HGVS, gnomAD [@gnomad], ClinVar [@clinvar]</td></tr>
 <tr><td>Coverage</td><td>mosdepth 0.3.10 [@mosdepth]</td><td>Per exon at MAPQ ≥ 20 and ≥ 0; 10/20/30×</td></tr>
-<tr><td>Report</td><td>Python (standard library)</td><td>HTML, Markdown, PDF, Excel (English or German), JSON</td></tr>
+<tr><td>Report</td><td>Python (standard library)</td><td>HTML, Markdown, Excel (English or German), JSON</td></tr>
 </table>
 
 <h3>2.1 Reference and regions</h3>
@@ -846,38 +870,33 @@ ol.refs {{ font-size: 7.2pt; padding-left: 20pt; line-height: 1.33; }} ol.refs l
 <h2>3 Validation</h2>
 <p>Eight data sets were used (Figures 2 and 3). All scripts, sample lists and result files are in the <code>validation/</code> directory of the repository.</p>
 
+<figure>{fig_gene_maps(d)}
+<figcaption>Figure 2: <strong>Variants used for validation, drawn on both gene loci.</strong> Black boxes are MANE Select exons. Above the gene: pathogenic variants of real carriers. Below: spiked small variants (one tick each), spiked large events and the positions of real structural variants.</figcaption></figure>
+
 <h3>3.1 Genome in a Bottle truth sets</h3>
 <p>Small-variant calls were compared with the GIAB NIST v4.2.1 GRCh38 truth sets for HG001 and HG002 [@giab1, @giab2]. Illumina HiSeq 2×148 bp read pairs that the GIAB alignments placed within either gene ±10 kb were extracted, downsampled to about 36× and 30×, converted back to FASTQ and processed from FASTQ. Calls were matched with RTG Tools <code>vcfeval</code> [@vcfeval], which compares haplotypes and requires the genotype to agree, inside the GIAB high-confidence regions (91.9 % and 95.1 % of the 211,225 bp of both loci). The pipeline recovered {snv_k} of {snv_n} SNVs and {ind_k} of {ind_n} indels, and all {ex_n} variants in the exons ±20 bp without a false positive. The three discordant calls were intronic; two were genotype errors in homopolymers at 12× and 14× that carried the pipeline's own quality flags.</p>
 
 <h3>3.2 Real carriers of pathogenic variants</h3>
 <p>The 30× joint call set of the 3,202 samples of the 1000 Genomes Project [@kgp] was searched for loss-of-function variants in the MANE coding sequence and its canonical splice sites. Ten individuals carry eight such variants, seven of them annotated as pathogenic in the ClinVar release used by that call set (Table 2). Read pairs over both genes ±10 kb were taken from the public CRAM files and processed from FASTQ. All {c['detected']} variants were called heterozygous with genotype quality 99, including a 5 bp deletion that the 1000 Genomes call set itself marks as low confidence. As a secondary check, calls in the exons ±20 bp agreed with the 1000 Genomes genotypes of the same individuals for {cs_k} of {cs_n} SNVs and {ci_k} of {ci_n} indels, with {cs_fp} and {ci_fp} additional calls; that call set is a comparison, not a truth set.</p>
 
-<table class="wide"><caption><strong>Table 2.</strong> Carriers of pathogenic <i>BRCA1</i>/<i>BRCA2</i> variants in the 1000 Genomes Project and the result of the pipeline. AD, reads supporting reference and variant allele.</caption>
+<table class="wide"><caption>Table 2: Carriers of pathogenic <i>BRCA1</i>/<i>BRCA2</i> variants in the 1000 Genomes Project and the result of the pipeline. AD, reads supporting reference and variant allele.</caption>
 <tr><th>Sample</th><th>Pop.</th><th>Gene</th><th>Variant (MANE)</th><th>Consequence</th><th>Detected, genotype</th><th>Depth</th><th>AD</th></tr>
 {carriers_rows}
 </table>
 
-</div>
-
-<figure><div class="frame">{fig_gene_maps(d)}</div>
-<figcaption><strong>Figure 2. Variants used for validation, drawn on both gene loci.</strong> Black boxes are MANE Select exons. Above the gene: pathogenic variants of real carriers. Below: spiked small variants (one tick each), spiked large events and the positions of real structural variants.</figcaption></figure>
-
-<figure><div class="frame">{fig_recall(d)}</div>
-<figcaption><strong>Figure 3. Detection by data set and variant class.</strong> Points are the fraction of known variants that the pipeline reported; bars are 95 % Wilson intervals [@wilson]. Green, all found; amber and red, partly found. Small numbers give wide intervals.</figcaption></figure>
-
-<div class="cols">
 <h3>3.3 Spike-in experiment</h3>
 <p>No openly available short-read WGS data set of a carrier of a pathogenic exon deletion, duplication or Alu insertion was found; the GeT-RM reference materials [@getrm] are distributed as DNA. We therefore spiked synthetic heterozygous variants into real reads. The background was GIAB HG002 on chr13 and chr17 at about 30×, which gives CNVkit a real chromosome-wide baseline. Inside both genes ±20 kb every real read pair was replaced by a pair with the same position, fragment length, read lengths and base qualities, read from one of two haplotypes: the reference, or the reference with the spiked events. Sequencing errors were drawn from the real base qualities. Coverage profile and fragment sizes therefore stayed those of the real run. The replaced pairs were aligned with BWA-MEM and merged with the untouched background, and the pipeline was run with real Manta and CNVkit.</p>
 <p>Two samples carried {small_total} small variants: one per coding exon segment with rotating types, SNVs at canonical splice sites, and five variants modelled on well-known pathogenic alleles (<i>BRCA1</i> c.68_69del, c.181T&gt;G, c.5266dup; <i>BRCA2</i> c.771_775del, c.5946del), whose coordinates were derived from a coding-sequence model that is checked by translation. All {small_found} were called with the correct genotype, with {fp_exon} false positive in the exons (Figure 3). Outside the exons, every sample including the negative control showed the same two calls at one intronic <i>BRCA2</i> site, which come from real HG002 reads with an unmapped mate that the replacement does not cover, and the samples with large deletions showed short artefactual calls directly at some breakpoints.</p>
 <p>Six samples carried {n_large} large events from 120 bp to a whole-gene deletion, two tandem duplications and an Alu insertion in <i>BRCA2</i> exon 3 (Figure 4). Manta reported {manta} of {n_large} with exact breakpoints and heterozygous genotype; the Alu insertion appeared as a pair of breakends. The read-end signature (Section 2.2) listed the spiked Alu insertion and nothing in the other eight spike-in samples. With the settings of version 1.0.2, CNVkit reported {cnv_before} of {n_large}: bins without coverage dominated the segmentation statistics, and even whole-gene deletions with a clear half-depth signal were merged into their neighbours (Figure 5). Excluding such bins (<code>--drop-low-coverage</code>) raised this to {cnv_after} of {n_large}; the smallest event reported by CNVkit was {cnv_min}. In addition, exon dosage hints had been suppressed for exactly the affected exons, because a heterozygous deletion also makes an exon fall below the depth threshold. After the correction, {hints} of the {n_large - 1} deletions and duplications produced a dosage hint for an affected exon. A third defect stopped the pipeline when the input BAM was named like the sample.</p>
+
+<figure>{fig_recall(d)}
+<figcaption>Figure 3: <strong>Detection by data set and variant class.</strong> Points are the fraction of known variants that the pipeline reported; bars are 95 % Wilson intervals [@wilson]. Gold, all found; black, partly found. Small numbers give wide intervals.</figcaption></figure>
+
 {{FOUNDER}}
 </div>
 
-<figure><div class="frame">{fig_large(d)}</div>
-<figcaption><strong>Figure 4. Spiked large events and the evidence layer that reported them.</strong> CNVkit 1.0.2 and 1.1.0 differ only in the exclusion of bins without coverage. Single-sample depth methods are not expected to resolve events of one or a few 1 kb bins; n/a marks layers that cannot apply.</figcaption></figure>
-
-<figure><div class="frame">{fig_depth(d)}</div>
-<figcaption><strong>Figure 5. Read-depth signal of spiked heterozygous deletions.</strong> Each point is a 1 kb bin (CNVkit log2 ratio). The dashed line marks the expected value for one copy (−1). Shaded: spiked interval. The signal is present in the bins; whether it is reported depends on the segmentation.</figcaption></figure>
+<figure>{fig_large(d)}
+<figcaption>Figure 4: <strong>Spiked large events and the evidence layer that reported them.</strong> CNVkit before and after the fix of version 1.1.0, the exclusion of bins without coverage (Section 3.3). Single-sample depth methods are not expected to resolve events of one or a few 1 kb bins; n/a marks layers that cannot apply.</figcaption></figure>
 
 <div class="cols">
 <h3>3.4 Real structural variants</h3>
@@ -885,13 +904,16 @@ ol.refs {{ font-size: 7.2pt; padding-left: 20pt; line-height: 1.33; }} ol.refs l
 
 </div>
 
-<table><caption><strong>Table 3.</strong> Real structural variants in 1000 Genomes samples. Called: by Manta or the small-variant caller at the site. Signature: insertion signature from clipped read ends. Controls: samples with panel genotype 0|0 and any call or signature at the site.</caption>
+<figure>{fig_depth(d)}
+<figcaption>Figure 5: <strong>Read-depth signal of spiked heterozygous deletions.</strong> Each point is a 1 kb bin (CNVkit log2 ratio). The dashed line marks the expected value for one copy (−1). Shaded and gold points: spiked interval. The signal is present in the bins; whether it is reported depends on the segmentation.</figcaption></figure>
+
+<table><caption>Table 3: Real structural variants in 1000 Genomes samples. Called: by Manta or the small-variant caller at the site. Signature: insertion signature from clipped read ends. Controls: samples with panel genotype 0|0 and any call or signature at the site.</caption>
 <tr><th>Gene</th><th>Event</th><th>Position</th><th>Panel caller</th><th>Called</th><th>Signature</th><th>Controls</th></tr>
 {sv_rows}
 </table>
 
-<figure><div class="frame">{fig_alu(d)}</div>
-<figcaption><strong>Figure 6. Read ends at the two real Alu insertion sites.</strong> Each symbol is one sample at one site: the fraction of reads over the site that are clipped there by at least 10 bases, grouped by the genotype in the 1000 Genomes panel. Filled: the pipeline listed an insertion signature with Alu sequence. The raw fraction counts every read within 15 bp of the site and is therefore lower than the clipped fraction computed by the detector.</figcaption></figure>
+<figure>{fig_alu(d)}
+<figcaption>Figure 6: <strong>Read ends at the two real Alu insertion sites.</strong> Each symbol is one sample at one site: the fraction of reads over the site that are clipped there by at least 10 bases, grouped by the genotype in the 1000 Genomes panel. Filled: the pipeline listed an insertion signature with Alu sequence. The raw fraction counts every read within 15 bp of the site and is therefore lower than the clipped fraction computed by the detector.</figcaption></figure>
 
 <div class="cols">
 <p>{{SV_TEXT}}</p>
@@ -900,7 +922,7 @@ ol.refs {{ font-size: 7.2pt; padding-left: 20pt; line-height: 1.33; }} ol.refs l
 <p>Three public GIAB data sets from targeted sequencing [@giabdata] were run from FASTQ with <code>--assay exome</code> or <code>--assay amplicon</code> (Table 4): an Agilent SureSelect v5 exome of HG002 (HiSeq 2×125 bp), an Illumina TruSeq exome of HG001 and an Ion AmpliSeq exome of HG002 (Ion Proton, single-end, run with <code>--platform iontorrent</code>). Reads over both genes ±10 kb were taken from the producers' hg19 alignments; vendor target intervals were moved to GRCh38 with one offset per locus, and for the Agilent kit, whose BED is not public, the MANE exons ±50 bp served as targets. Truth was GIAB v4.2.1 inside the targets and the high-confidence regions. Inside the targets {tg_snv_k} of {tg_snv_n} SNVs were found. All missed SNVs and indels of the two exomes lie in the 3′ UTR of <i>BRCA2</i> exon 27, where the source alignments have 0 to 2 reads; the report lists this stretch as an uncertain interval. The three SNV false positives of the Ion data had allele fractions of 10 to 20 % and carried the allele-balance flag; its 98 false indels are homopolymer errors of the platform, and with <code>--platform iontorrent</code> every indel carries a warning. Target QC reported the expected spread: uniformity from 83.9 to 91.6 % and the 1.27 % error rate of the Ion run as a flag.</p>
 </div>
 
-<table class="wide"><caption><strong>Table 4.</strong> Exome and amplicon data against GIAB v4.2.1, inside the targets. Uniformity: share of target bases with at least 0.2 × the mean depth. Fold-80: mean depth divided by the 20th percentile. Mosaic: candidates reported with <code>--mosaic</code>.</caption>
+<table class="wide"><caption>Table 4: Exome and amplicon data against GIAB v4.2.1, inside the targets. Uniformity: share of target bases with at least 0.2 × the mean depth. Fold-80: mean depth divided by the 20th percentile. Mosaic: candidates reported with <code>--mosaic</code>.</caption>
 <tr><th>Data set</th><th>Mean depth</th><th>Uniformity</th><th>Fold-80</th><th>SNVs</th><th>SNV FP</th><th>Indels</th><th>Indel FP</th><th>Mosaic</th></tr>
 {tg_rows}
 </table>
@@ -910,13 +932,13 @@ ol.refs {{ font-size: 7.2pt; padding-left: 20pt; line-height: 1.33; }} ol.refs l
 <p>With <code>--mosaic</code> the pipeline runs GATK Mutect2 [@mutect2] in tumour-only mode with FilterMutectCalls over the same regions and reports PASS calls with an allele fraction of 2 to 30 %, at least three supporting reads and at least 20× depth that the germline caller did not report, as mosaic candidates. The {mos_n} small variants of Section 3.3 were spiked into the real HG002 reads at about 30× with 5, 10, 15, 20 and 30 % of the read pairs drawn from the variant haplotype (Table 5, Figure 7). At 20 % and above every variant was reported, by the germline caller or as a mosaic candidate; at 10 % {mos_at[10]['reportedEither']} of {mos_n} and at 5 % {mos_at[5]['reportedEither']} of {mos_n}. At 30× a 5 % variant is carried by about 1.5 reads on average, so low fractions need the depth of panels or exomes. The negative control and all spiked samples gave {mos_fp} false positives. The candidate filters were set after a first run on the exome and amplicon data of Section 3.5, where they removed four TruSeq candidates at 8× with two supporting reads each and 23 Ion indels; that is therefore not an independent test.</p>
 </div>
 
-<table><caption><strong>Table 5.</strong> Spiked variants at low allele fractions in real HG002 reads (about 30×). Mosaic: reported as mosaic candidate; germline: called by HaplotypeCaller (with the allele-balance flag below 25 %).</caption>
+<table><caption>Table 5: Spiked variants at low allele fractions in real HG002 reads (about 30×). Mosaic: reported as mosaic candidate; germline: called by HaplotypeCaller (with the allele-balance flag below 25 %).</caption>
 <tr><th>Fraction</th><th>Mosaic</th><th>Germline</th><th>Either</th><th>False positives</th></tr>
 {mos_rows}
 </table>
 
-<figure><div class="frame">{fig_mosaic(d)}</div>
-<figcaption><strong>Figure 7. Spiked variants by allele fraction.</strong> Each bar is one sample with {mos_n} spiked small variants: reported as mosaic candidate (blue), called by the germline caller (green) or not reported (grey).</figcaption></figure>
+<figure>{fig_mosaic(d)}
+<figcaption>Figure 7: <strong>Spiked variants by allele fraction.</strong> Each bar is one sample with {mos_n} spiked small variants: reported as mosaic candidate (gold), called by the germline caller (black) or not reported (grey). The counts are in Table 5.</figcaption></figure>
 
 <div class="cols">
 <h3>3.7 Assembly-based truth</h3>
@@ -925,7 +947,7 @@ ol.refs {{ font-size: 7.2pt; padding-left: 20pt; line-height: 1.33; }} ol.refs l
 {{TANDEM_IND}}
 </div>
 
-<table><caption><strong>Table 6.</strong> {h_n} HPRC samples against assembly-based truth, small variants below 50 bp.</caption>
+<table><caption>Table 6: {h_n} HPRC samples against assembly-based truth, small variants below 50 bp.</caption>
 <tr><th>Region</th><th>Type</th><th>Truth</th><th>TP</th><th>FP</th><th>FN</th><th>Recall</th></tr>
 {hprc_rows}
 </table>
@@ -946,7 +968,7 @@ ol.refs {{ font-size: 7.2pt; padding-left: 20pt; line-height: 1.33; }} ol.refs l
 </ul>
 
 <h2>4 Comparison with existing workflows</h2>
-<table><caption><strong>Table 7.</strong> Feature comparison with BRCA-analyzer [@brcaanalyzer], as described in its repository.</caption>
+<table><caption>Table 7: Feature comparison with BRCA-analyzer [@brcaanalyzer], as described in its repository.</caption>
 <tr><th></th><th>brca12-wgs 1.1</th><th>BRCA-analyzer</th></tr>
 <tr><td>Data type</td><td>WGS, exome, hybrid-capture and amplicon panels; paired or single-end; Illumina or Ion Torrent</td><td>Amplicon panels (MiSeq)</td></tr>
 <tr><td>Input</td><td>FASTQ, BAM or CRAM</td><td>FASTQ</td></tr>
