@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- README: latest release and state of `main`, links to the software report and the research page, new section on brca12-wgs 2.0 (in development) with its measurements, clone address, Delly in the German summary and the licence list, citation with the DOI of all versions.
 - Author ORCID (0009-0001-3351-1179) in `CITATION.cff`, `.zenodo.json`, README, the citation line of the
   result page and the application note (HTML and PDF).
 - FASTQ input: the reads are aligned with the own aligner from hla-wgs (k-mer anchors, chaining,
