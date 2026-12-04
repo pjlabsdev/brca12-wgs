@@ -27,6 +27,15 @@ jobs:
       - name: Start file syntax
         if: runner.os != 'Windows'
         run: bash -n start/brca12-wgs-2-start.command && bash tests/run_start_2.sh
+      - name: Windows start file syntax
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $f = 'start/brca12-wgs-2-start.ps1'
+          if (-not (Test-Path $f)) { Write-Host "no $f yet"; exit 0 }
+          $e = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$e)
+          if ($e) { $e; exit 1 }
   unit:
     runs-on: ubuntu-latest
     steps:
