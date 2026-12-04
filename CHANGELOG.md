@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Result page: the accent colour is the gold of the software report (#a88600; text accent #8a6e00, in the dark scheme #d7af00) instead of terracotta, as in all PJ Labs tools. The result files are unchanged.
 - README: latest release and state of `main`, links to the software report and the research page, new section on brca12-wgs 2.0 (in development) with its measurements, clone address, Delly in the German summary and the licence list, citation with the DOI of all versions.
 - Author ORCID (0009-0001-3351-1179) in `CITATION.cff`, `.zenodo.json`, README, the citation line of the
   result page and the application note (HTML and PDF).
