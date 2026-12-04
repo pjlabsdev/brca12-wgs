@@ -343,27 +343,54 @@ pub struct Run<'a> {
     pub settings: &'a Settings,
 }
 
+/// an automatic decision: into the run log and into PREFIX.json (shown on the Details tab)
+fn decide(list: &mut Vec<Value>, step: &str, subject: &str, what: &str, reason: &str, values: Value) {
+    crate::runlog::decision(step, subject, what, reason, values.clone());
+    list.push(json!({"step": step, "subject": subject, "decision": what, "reason": reason, "values": values}));
+}
+
 pub fn run(r: &Run) -> io::Result<Value> {
+    use crate::runlog;
+    let mut decisions: Vec<Value> = vec![];
     let contigs = reads::contigs(r.input, r.reference)?;
     let len = |c: &str| contigs.iter().find(|(n, _)| n == c).map(|&(_, l)| l);
+    let step = runlog::begin("coverage");
     let table = exons::table(r.input, r.reference, r.exons, r.regions, &len, r.settings)?;
+    for e in table["exonCoverage"].as_array().into_iter().flatten().filter(|e| e["status"] != "ok") {
+        decide(&mut decisions, "coverage", &format!("{} {}", e["gene"].as_str().unwrap_or(""), e["label"].as_str().unwrap_or("")), "uncertain",
+               &e["reasonsEN"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("; ")).unwrap_or_default(),
+               json!({"mean_depth": e["meanDepth"], "pct20x": e["pct20x"], "low_mapq_fraction": e["lowMapqFraction"]}));
+    }
+    step.end(json!({"exons": table["exonCoverage"].as_array().map(|a| a.len()), "low_coverage_intervals": table["lowCoverageIntervals"].as_array().map(|a| a.len())}));
+    let step = runlog::begin("read_qc");
     let mut calling: Vec<(String, u64, u64)> =
         r.regions.iter().map(|(c, s, e, _)| (c.clone(), s.saturating_sub(r.calling_padding), e + r.calling_padding)).collect();
     calling.sort();
     let qc = readstats::region_stats(r.input, r.reference, &calling)?;
     if qc["readsInRegions"].as_u64().unwrap_or(0) == 0 {
-        return Err(io::Error::other(
+        return Err(crate::errors::err(
+            "BW-E018",
             "no reads in the BRCA1/BRCA2 regions: truncated or empty file, a reference other than GRCh38, or other chromosome names",
         ));
     }
+    step.end(json!({"reads_in_regions": qc["readsInRegions"], "duplicate_pct": qc["duplicatePct"], "mapq0_pct": qc["mapq0Pct"]}));
     let exon_rows: Vec<Value> = table["exonCoverage"].as_array().cloned().unwrap_or_default();
     let low: Vec<Value> = table["lowCoverageIntervals"].as_array().cloned().unwrap_or_default();
     let sample = std::path::Path::new(r.prefix).file_name().and_then(|n| n.to_str()).unwrap_or("sample").to_string();
     // small variants with annotation (needs the reference FASTA)
-    let reference = r.reference.ok_or_else(|| io::Error::other("--reference REF.fa is needed (variant calling and HGVS)"))?;
+    let reference = r.reference.ok_or_else(|| crate::errors::err("BW-E017", "--reference REF.fa is needed (variant calling and HGVS)"))?;
     let tables = Tables::load();
+    let step = runlog::begin("small_variants");
     let vrows = variants(r.input, reference, r.regions, r.calling_padding, &tables)?;
     write_variants(&format!("{}.variants.tsv", r.prefix), &vrows)?;
+    for v in vrows.iter().filter(|v| v.in_gene && (v.class == "pathogenic" || v.class == "candidate")) {
+        decide(&mut decisions, "annotation", &format!("{}:{} {}>{}", v.chrom, v.pos, v.r#ref, v.alt), &v.class.to_string(),
+               &format!("ClinVar {}; consequence {}; filter {}", v.clinvar.as_ref().map(|c| c.significance.as_str()).unwrap_or("not listed"), v.ann.consequence, v.filter),
+               json!({"genotype": v.genotype, "depth": v.depth, "alt_reads": v.alt_reads, "gq": v.gq}));
+    }
+    step.end(json!({"alleles": vrows.len(), "pass": vrows.iter().filter(|v| v.filter == "PASS").count(),
+                    "pathogenic": vrows.iter().filter(|v| v.class == "pathogenic").count(), "candidate": vrows.iter().filter(|v| v.class == "candidate").count()}));
+    let step = runlog::begin("exon_copy_number");
     // exon copy number (needs the panel's control windows, i.e. a whole-genome BAM/CRAM); allele
     // balance from the own heterozygous SNV calls, as 1.1 did with HaplotypeCaller
     let cnv_panel = exon_cnv::panel();
@@ -377,9 +404,29 @@ pub fn run(r: &Run) -> io::Result<Value> {
     // GC gate: a coverage profile that does not fit the panel makes the exon copy number not assessable
     let cnv = exon_cnv::gate(cnv, &exon_cnv::gc(reference, &cnv_panel)?);
     let cnv_on = cnv["enabled"] == true;
+    if !cnv_on {
+        decide(&mut decisions, "exon_copy_number", "sample", "not determined", cnv["reason"].as_str().unwrap_or(""),
+               json!({"gc_slope_per_10pct": cnv["gc_slope_per_10pct"], "gc_slope_limit": cnv["gc_slope_limit"],
+                      "withheld_calls": cnv["withheld_calls"].as_array().map(|a| a.len()).unwrap_or(0)}));
+    }
+    for c in cnv["calls"].as_array().into_iter().flatten() {
+        decide(&mut decisions, "exon_copy_number", &format!("{} {}", c["gene"].as_str().unwrap_or(""),
+               c["affected_exons"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
+               &format!("{} (copy number {})", c["type"].as_str().unwrap_or(""), c["copy_number"]), "quality >= minimum quality of the panel",
+               json!({"quality": c["quality"], "mean_log2_deviation": c["mean_log2_deviation"]}));
+    }
+    step.end(json!({"enabled": cnv_on, "calls": cnv["calls"].as_array().map(|a| a.len()), "hints": cnv["hints"].as_array().map(|a| a.len()),
+                    "gc_slope_per_10pct": cnv["gc_slope_per_10pct"]}));
     // structural variants and insertion signatures (1.1 insertion_signals with read-pair SVs)
+    let step = runlog::begin("structural_variants");
     let svs = sv_rows(&sv::signals(r.input, reference, r.regions)?, r.exons);
     write_sv(&format!("{}.sv.tsv", r.prefix), &svs)?;
+    for x in svs.iter().filter(|x| x.class != "signal") {
+        decide(&mut decisions, "structural_variants", &format!("{} {}:{}-{}", x.gene, x.chrom, x.start, x.end), &x.class.to_string(), &x.kind_en, json!({}));
+    }
+    step.end(json!({"rows": svs.len(), "pathogenic": svs.iter().filter(|x| x.class == "pathogenic").count(),
+                    "candidate": svs.iter().filter(|x| x.class == "candidate").count()}));
+    let step = runlog::begin("write_results");
     let cnv_exon = |gene: &Value, exon: &Value| -> Option<&Value> {
         let name = format!("{}_ex{:02}", gene.as_str().unwrap_or(""), exon.as_u64().unwrap_or(0));
         cnv["exons"].as_array().and_then(|a| a.iter().find(|e| e["exon"] == name.as_str()))
@@ -453,6 +500,13 @@ pub fn run(r: &Run) -> io::Result<Value> {
         } else {
             "not_assessable"
         };
+        let why = match result {
+            "pathogenic" => format!("{} pathogenic small variant(s) with PASS, {} pathogenic structural variant(s)", plp.len(), sv_plp.len()),
+            "candidate" => format!("{} candidate variant(s), {} exon copy-number call(s), {} candidate structural variant(s)", cand.len(), gene_cnv.len(), sv_cand.len()),
+            "none" => format!("no finding, exons covered enough (depth >= {MIN_ASSESSABLE_DEPTH}x and >= {MIN_ASSESSABLE_PCT20} % of bases >= 20x)"),
+            _ => format!("no finding, but exons covered too little (needs depth >= {MIN_ASSESSABLE_DEPTH}x and >= {MIN_ASSESSABLE_PCT20} % of bases >= 20x)"),
+        };
+        decide(&mut decisions, "result", gene, result, &why, json!({"coding_depth": depth, "pct20x": pct20, "uncertain_exons": uncertain.len()}));
         let shown: Vec<&&VariantRow> = if result == "pathogenic" { plp.clone() } else { cand.clone() };
         let findings: Vec<(String, String)> = shown.iter().map(|v| {
             let name = format!("{}{}", v.ann.hgvs_c.clone().unwrap_or(format!("{}:{}{}>{}", v.chrom, v.pos, v.r#ref, v.alt)),
@@ -527,6 +581,7 @@ pub fn run(r: &Run) -> io::Result<Value> {
         "genes": genes_json,
         "variants": vrows.iter().map(variant_json).collect::<Vec<_>>(),
         "exons": exons_json,
+        "decisions": decisions,
     });
     // per cancer type: what the gene results mean (sources in assets/cancer_associations.json)
     let status: Vec<(&str, &str)> = rep["genes"]
@@ -538,5 +593,6 @@ pub fn run(r: &Run) -> io::Result<Value> {
     let mut fj = File::create(format!("{}.json", r.prefix))?;
     writeln!(fj, "{}", serde_json::to_string_pretty(&rep).map_err(io::Error::other)?)?;
     std::fs::write(format!("{}.html", r.prefix), crate::html::render(&rep))?;
+    step.end(json!({"files": 6}));
     Ok(rep)
 }

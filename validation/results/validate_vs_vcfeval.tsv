@@ -1,0 +1,6 @@
+# brca12-validate compare against RTG vcfeval 3.13 on the call VCFs
+# (all development runs of several caller and aligner settings: GIAB HG001-HG007 HiSeq and NovaSeq,
+# 39 HPRC genomes). Compared: TP, FP, FN per region (gene loci, exons +/- 20 bp) and type; GIAB with vcfeval default, HPRC with vcfeval --ref-overlap.
+truth_set	vcfeval_options	runs	identical
+GIAB	default	205	205
+HPRC	--ref-overlap	304	302

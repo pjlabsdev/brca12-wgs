@@ -143,7 +143,7 @@ impl Tx {
                     }
                 }
             }
-            let seq = seq.ok_or_else(|| io::Error::other(format!("{gene}: chromosome not in the reference")))?;
+            let seq = seq.ok_or_else(|| crate::errors::err("BW-E019", format!("{gene}: chromosome not in the reference")))?;
             let mut tx = Tx {
                 gene: gene.into(),
                 refseq: rows[0][1].into(),
@@ -170,7 +170,7 @@ impl Tx {
             tx.ce = tx.tpos(b).unwrap().t;
             let p = translate(&tx.cdna[(tx.cs - 1) as usize..tx.ce as usize]);
             if p.first() != Some(&b'M') || p.last() != Some(&b'*') || p.len() as i64 * 3 != tx.ce - tx.cs + 1 {
-                return Err(io::Error::other(format!("{gene}: transcript model does not translate (wrong reference?)")));
+                return Err(crate::errors::err("BW-E019", format!("{gene}: transcript model does not translate (wrong reference?)")));
             }
             out.push(tx);
         }

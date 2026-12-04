@@ -1,10 +1,12 @@
 //! `PREFIX.html`: the result as one self-contained, interactive page for reading and printing, in
 //! the form of the hla-wgs page (IBM Plex Mono embedded, German and English in one file with a
 //! switch, tabs for the result and the details). It is built from the same values as PREFIX.json.
-//! Default language from BRCA12_WGS_LANG, LC_ALL or LANG. Research use only.
+//! Default language from BRCA12_LANG (or BRCA12_WGS_LANG), LC_ALL or LANG. Research use only.
 use serde_json::Value;
 
 pub const SOURCE: &str = "https://github.com/pjlabsdev/brca12-wgs";
+/// ORCID of the author (as in CITATION.cff)
+pub const ORCID: &str = "0009-0001-3351-1179";
 const CSS: &str = include_str!("../assets/page.css");
 // IBM Plex Mono (SIL Open Font License 1.1, assets/fonts/OFL.txt), embedded so the page needs no network
 const FONT400: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-Latin-400.woff2");
@@ -15,7 +17,7 @@ fn esc(s: &str) -> String {
 }
 
 fn german() -> bool {
-    let v = std::env::var("BRCA12_WGS_LANG").or_else(|_| std::env::var("LC_ALL")).or_else(|_| std::env::var("LANG")).unwrap_or_default();
+    let v = std::env::var("BRCA12_LANG").or_else(|_| std::env::var("BRCA12_WGS_LANG")).or_else(|_| std::env::var("LC_ALL")).or_else(|_| std::env::var("LANG")).unwrap_or_default();
     v.to_ascii_lowercase().starts_with("de")
 }
 
@@ -84,18 +86,20 @@ pub fn render(rep: &Value) -> String {
     let first = if german() { "de" } else { "en" };
     let sample = rep["sample"].as_str().unwrap_or("sample");
     format!(
-        "<!DOCTYPE html>\n<html lang=\"{first}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>brca12-wgs · {}</title>\n<style>{css}</style></head><body data-lang=\"{first}\" data-tab=\"r\">\n<header class=\"bar\"><div class=\"bar-in\"><div class=\"brand\">PJ Labs <i>·</i> brca12-wgs</div><nav class=\"lang seg\"><button type=\"button\" data-set=\"de\">Deutsch</button><button type=\"button\" data-set=\"en\">English</button></nav></div></header>\n<main lang=\"de\" class=\"l-de\">\n{}</main>\n<main lang=\"en\" class=\"l-en\">\n{}</main>\n<script>\n{SCRIPT}</script></body></html>\n",
+        "<!DOCTYPE html>\n<html lang=\"{first}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>brca12-wgs · {}</title>\n<style>{css}</style></head><body>\n<input class=\"sw\" type=\"radio\" name=\"lang\" id=\"L-de\" aria-label=\"Deutsch\"{}><input class=\"sw\" type=\"radio\" name=\"lang\" id=\"L-en\" aria-label=\"English\"{}><input class=\"sw\" type=\"radio\" name=\"tab\" id=\"T-r\" aria-label=\"Ergebnis / Result\" checked><input class=\"sw\" type=\"radio\" name=\"tab\" id=\"T-d\" aria-label=\"Details\">\n<header class=\"bar\"><div class=\"bar-in\"><div class=\"brand\">PJ Labs <i>·</i> brca12-wgs</div><nav class=\"lang seg\"><label for=\"L-de\">Deutsch</label><label for=\"L-en\">English</label></nav></div></header>\n<main lang=\"de\" class=\"l-de\">\n{}</main>\n<main lang=\"en\" class=\"l-en\">\n{}</main>\n<script>\n{SCRIPT}</script></body></html>\n",
         esc(sample),
+        if first == "de" { " checked" } else { "" },
+        if first == "en" { " checked" } else { "" },
         render_one(rep, true),
         render_one(rep, false)
     )
 }
 
-const SCRIPT: &str = "function aria(){document.querySelectorAll('nav.lang button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.set===document.body.dataset.lang));document.querySelectorAll('nav.tabs button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab===document.body.dataset.tab))}
-function setL(l){document.body.dataset.lang=l;document.documentElement.lang=l;aria();try{localStorage.setItem('brca12-wgs-lang',l)}catch(e){}}
-try{const s=localStorage.getItem('brca12-wgs-lang');if(s==='de'||s==='en')setL(s)}catch(e){}
-document.querySelectorAll('nav.lang button').forEach(b=>b.addEventListener('click',()=>setL(b.dataset.set)));
-document.querySelectorAll('nav.tabs button').forEach(b=>b.addEventListener('click',()=>{document.body.dataset.tab=b.dataset.tab;aria();scrollTo(0,0)}));
+// language and tabs switch without JavaScript (radio fields and CSS, as kir-wgs); the script only
+// remembers the language and opens all details for printing
+const SCRIPT: &str = "try{const s=localStorage.getItem('brca12-wgs-lang');if(s==='de'||s==='en'){document.getElementById('L-'+s).checked=true;document.documentElement.lang=s}}catch(e){}
+document.querySelectorAll('input[name=lang]').forEach(i=>i.addEventListener('change',()=>{const l=i.id.slice(2);document.documentElement.lang=l;try{localStorage.setItem('brca12-wgs-lang',l)}catch(e){}}));
+document.querySelectorAll('input[name=tab]').forEach(i=>i.addEventListener('change',()=>scrollTo(0,0)));
 const tt=document.createElement('div');tt.id='tt';tt.setAttribute('role','tooltip');document.body.appendChild(tt);let cur=null;
 function showT(el){cur=el;tt.textContent=el.dataset.tip;tt.classList.add('on');const r=el.getBoundingClientRect(),w=tt.offsetWidth,h=tt.offsetHeight;let x=Math.min(Math.max(8,r.left),innerWidth-w-8),y=r.bottom+8;if(y+h>innerHeight-8)y=Math.max(8,r.top-h-8);tt.style.left=x+'px';tt.style.top=y+'px'}
 function hideT(){cur=null;tt.classList.remove('on')}
@@ -103,9 +107,25 @@ document.addEventListener('pointerover',e=>{if(e.pointerType!=='mouse')return;co
 document.addEventListener('focusin',e=>{const el=e.target.closest('[data-tip]');if(el)showT(el)});document.addEventListener('focusout',hideT);
 document.addEventListener('click',e=>{const el=e.target.closest('[data-tip]');if(el&&el.tagName!=='A')showT(el);else if(!el)hideT()});
 addEventListener('scroll',hideT,{passive:true});addEventListener('keydown',e=>{if(e.key==='Escape')hideT()});
-aria();
 addEventListener('beforeprint',()=>document.querySelectorAll('details').forEach(d=>d.open=true));
 ";
+
+/// the GC slope of the sample for a caption, when the result has it
+fn gc_note(ecn: &Value, de: bool) -> String {
+    match (ecn["gc_slope_per_10pct"].as_f64(), ecn["gc_slope_limit"].as_f64()) {
+        (Some(v), Some(l)) if de => format!(" GC-Steigung der Probe: {} log2 je 10 % GC (Grenze {}).", format!("{v:.3}").replace('.', ","), format!("{l}").replace('.', ",")),
+        (Some(v), Some(l)) => format!(" GC slope of the sample: {v:.3} log2 per 10 % GC (limit {l})."),
+        _ => String::new(),
+    }
+}
+
+/// a figure with its caption ("Abbildung n: ..." / "Figure n: ...")
+fn figure(svg: String, n: usize, caption: &str, de: bool) -> String {
+    if svg.is_empty() {
+        return String::new();
+    }
+    format!("<figure class=\"panel fig\">{svg}<figcaption>{} {n}: {caption}</figcaption></figure>\n", if de { "Abbildung" } else { "Figure" })
+}
 
 fn result_label(r: &str, de: bool) -> &'static str {
     match (r, de) {
@@ -213,7 +233,7 @@ fn render_one(rep: &Value, de: bool) -> String {
             if de && ecn["reason"] == "too few control windows with depth" { "zu wenige Kontrollfenster mit Tiefe".to_string() } else { s(&ecn["reason"]) }));
     }
 
-    h.push_str(&format!("<nav class=\"tabs seg\"><button type=\"button\" data-tab=\"r\">{}</button><button type=\"button\" data-tab=\"d\">{}</button></nav>\n<section class=\"tab-r\">\n",
+    h.push_str(&format!("<nav class=\"tabs seg\"><label for=\"T-r\">{}</label><label for=\"T-d\">{}</label></nav>\n<section class=\"tab-r\">\n",
         t("Ergebnis", "Result"), t("Details", "Details")));
 
     // cards
@@ -239,6 +259,17 @@ fn render_one(rep: &Value, de: bool) -> String {
             s(&g["gene"]), s(&g["transcript"]["refseq"]), result_label(r, de), l(&g["statement"])));
     }
     h.push_str("</tbody></table></div>\n");
+    let mut fig = 0usize;
+    let mut nfig = || { fig += 1; fig };
+    for g in &genes {
+        let gene = g["gene"].as_str().unwrap_or("");
+        let n = nfig();
+        h.push_str(&figure(crate::charts::gene_map(rep, gene, de), n, &if de {
+            format!("{gene} ({}), {} Exons in Leserichtung des Gens. Gefüllt: sicher abgedeckt; hell mit gestricheltem Rand: unsicher (Tiefe, Anteil ab 20x oder Mapping-Qualität). Dreiecke: Befunde kleiner Varianten (pathogen dunkel, zu bestätigen hell); Balken darüber: Exon-Kopienzahl und Strukturvarianten. Quelle: exons, variants und genes in {sample}.json.", s(&g["transcript"]["refseq"]), exons.iter().filter(|e| e["gene"] == gene).count())
+        } else {
+            format!("{gene} ({}), {} exons in the direction of the gene. Filled: covered safely; light with a dashed outline: uncertain (depth, share at 20x or mapping quality). Triangles: small-variant findings (pathogenic dark, to confirm light); bars above: exon copy number and structural variants. Source: exons, variants and genes in {sample}.json.", s(&g["transcript"]["refseq"]), exons.iter().filter(|e| e["gene"] == gene).count())
+        }, de));
+    }
 
     // findings
     let mut frows = String::new();
@@ -312,6 +343,12 @@ fn render_one(rep: &Value, de: bool) -> String {
     h.push_str(&format!("<h2>{}</h2>\n", t("Exons", "Exons")));
     for g in &genes {
         let gene = g["gene"].as_str().unwrap_or("");
+        let n = nfig();
+        h.push_str(&figure(crate::charts::depth_chart(rep, gene, de), n, &if de {
+            format!("Mittlere Tiefe je Exon von {gene} (Mapping-Qualität ab 20, n = {} Exons). Gefüllt: sicher; hell mit gestricheltem Rand: unsicher. Linie: 20x, darunter gilt ein Exon als unsicher. Quelle: exons.mean_depth.", exons.iter().filter(|e| e["gene"] == gene).count())
+        } else {
+            format!("Mean depth per exon of {gene} (mapping quality 20 or more, n = {} exons). Filled: ok; light with a dashed outline: uncertain. Line: 20x, below it an exon counts as uncertain. Source: exons.mean_depth.", exons.iter().filter(|e| e["gene"] == gene).count())
+        }, de));
         let mine: Vec<&&Value> = exons.iter().filter(|e| e["gene"] == gene).collect();
         let unc = mine.iter().filter(|e| e["status"] != "ok").count();
         let mut rows = String::new();
@@ -375,6 +412,59 @@ fn render_one(rep: &Value, de: bool) -> String {
             mine.len(), t("Allele", "alleles"), t("Position", "Position"), t("Konsequenz", "Consequence"), t("Genotyp, Reads", "Genotype, reads"), t("Einstufung", "Class")));
     }
 
+    let n = nfig();
+    h.push_str(&figure(crate::charts::af_chart(rep, de), n, t(
+        "Anteil der Reads mit der Variante für alle Varianten mit FILTER PASS in den Genregionen, in Stufen von 0,05. Heterozygote liegen um 0,5, homozygote um 1. Quelle: variants.allele_fraction.",
+        "Share of reads with the variant for all variants with FILTER PASS in the gene regions, in steps of 0.05. Heterozygous variants lie around 0.5, homozygous ones around 1. Source: variants.allele_fraction."), de));
+
+    // exon copy number per exon
+    h.push_str(&format!("<h2>{}</h2>\n", t("Exon-Kopienzahl", "Exon copy number")));
+    if ecn["enabled"] != true {
+        h.push_str(&format!("<p class=\"note\">{}</p>\n", if de { s(&ecn["reason_de"]) } else { s(&ecn["reason"]) }));
+    }
+    for g in &genes {
+        let gene = g["gene"].as_str().unwrap_or("");
+        let n = nfig();
+        h.push_str(&figure(crate::charts::cnv_chart(rep, gene, de), n, &if de {
+            format!("log2-Abweichung der Exontiefe von {gene} vom Mittel von 80 Referenzgenomen (1000 Genomes, 30x). 0: zwei Kopien; Linien: erwartete Werte für eine und drei Kopien. Gefüllte Punkte: zwei Kopien im Hidden-Markov-Modell; hohle Punkte: Exons eines Ereignisses; gestrichelte Kreise: keine Kopienzahl, weil die GC-Prüfung den Lauf ablehnte.{} Quelle: exon_copy_number.exons.", gc_note(ecn, true))
+        } else {
+            format!("log2 deviation of the exon depth of {gene} from the mean of 80 reference genomes (1000 Genomes, 30x). 0: two copies; lines: expected values for one and three copies. Filled dots: two copies in the hidden Markov model; hollow dots: exons of an event; dashed circles: no copy number because the GC check rejected the run.{} Source: exon_copy_number.exons.", gc_note(ecn, false))
+        }, de));
+    }
+
+    // automatic decisions (also in the run log)
+    let decisions: Vec<&Value> = rep["decisions"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    h.push_str(&format!("<h2>{}</h2>\n<p class=\"note\">{}</p>\n", t("Automatische Entscheidungen", "Automatic decisions"), t(
+        "Was das Programm selbst entschieden hat, mit Grund und Messwerten; dieselben Einträge stehen im Protokoll PREFIX.log.txt.",
+        "What the program decided on its own, with the reason and the measured values; the same entries are in the run log PREFIX.log.txt.")));
+    if !decisions.is_empty() {
+        h.push_str(&format!("<div class=\"panel\"><table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>\n", t("Schritt", "Step"), t("Gegenstand", "Subject"), t("Entscheidung", "Decision"), t("Grund und Werte", "Reason and values")));
+        for d in decisions {
+            let vals = d["values"].as_object().map(|m| m.iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| format!("{k} {}", v.as_str().map(|x| x.to_string()).unwrap_or_else(|| v.to_string()))).collect::<Vec<_>>().join(" · ")).unwrap_or_default();
+            h.push_str(&format!("<tr><td class=\"mono\">{}</td><td>{}</td><td>{}</td><td class=\"wrap\">{}<span class=\"full\">{}</span></td></tr>\n",
+                s(&d["step"]), s(&d["subject"]), s(&d["decision"]), s(&d["reason"]), esc(&vals)));
+        }
+        h.push_str("</tbody></table></div>\n");
+    }
+
+    // parameters
+    let th = &rep["thresholds"];
+    h.push_str(&format!("<h2>{}</h2>\n<div class=\"panel\"><table><tbody>\n", t("Parameter", "Parameters")));
+    for (k, v) in [
+        (t("Mindest-Mapping-Qualität", "minimum mapping quality"), s(&th["min_mapq"])),
+        (t("Exon sicher ab mittlerer Tiefe", "exon ok from mean depth"), format!("{}x", s(&th["min_exon_depth"]))),
+        (t("Exon sicher ab Anteil der Basen ≥20x", "exon ok from share of bases ≥20x"), format!("{} %", s(&th["min_exon_pct20x"]))),
+        (t("höchster Anteil Reads mit MAPQ < 20", "highest share of reads with MAPQ < 20"), s(&th["max_low_mapq_fraction"])),
+        (t("Lücke unter", "gap below"), format!("{}x", s(&th["low_coverage_depth"]))),
+        (t("Aufrufbereich um die Gene", "calling region around the genes"), format!("{} bp", s(&th["calling_padding"]))),
+        (t("Gen beurteilbar ab", "gene assessable from"), format!("{}x, {} % ≥20x", crate::output::MIN_ASSESSABLE_DEPTH, crate::output::MIN_ASSESSABLE_PCT20)),
+        (t("Exon-Kopienzahl: Mindestqualität eines Ereignisses", "exon copy number: minimum quality of an event"), s(&ecn["min_quality"])),
+        (t("Exon-Kopienzahl: Grenze der GC-Steigung", "exon copy number: limit of the GC slope"), if ecn["gc_slope_limit"].is_number() { format!("{} log2 / 10 % GC", s(&ecn["gc_slope_limit"])) } else { "–".into() }),
+    ] {
+        h.push_str(&format!("<tr><td>{k}</td><td class=\"num\">{v}</td></tr>\n"));
+    }
+    h.push_str("</tbody></table></div>\n");
+
     // structural signatures
     let svs: Vec<&Value> = genes.iter().flat_map(|g| g["structural_variants"].as_array().into_iter().flatten()).collect();
     h.push_str(&format!("<h2>{}</h2>\n", t("Strukturvarianten und Insertionssignaturen", "Structural variants and insertion signatures")));
@@ -418,7 +508,10 @@ fn render_one(rep: &Value, de: bool) -> String {
     }
     h.push_str(&format!("<p class=\"src\">{}</p><p class=\"src\">{}</p></div>\n", s(&src["clinvar"]), s(&src["gnomad"])));
     h.push_str("</section>\n");
-    h.push_str(&format!("<footer>\n<p>{}: <a href=\"{SOURCE}\">{SOURCE}</a></p>\n<p>{}</p>\n<p>{}</p>\n</footer>\n",
+    let doi = crate::report::DOI;
+    h.push_str(&format!("<footer>\n<p>brca12-wgs {} · Peter Jungwirth, PJ Labs, ORCID <a href=\"https://orcid.org/{ORCID}\">{ORCID}</a> · DOI <a href=\"https://doi.org/{doi}\">{doi}</a> ({})</p>\n<p>{}: Jungwirth P. (2026). brca12-wgs: BRCA1/BRCA2 germline analysis from whole-genome sequencing (GRCh38), version {}. Zenodo. https://doi.org/{doi}</p>\n",
+        s(&rep["version"]), t("alle Versionen", "all versions"), t("Zitieren", "Cite"), s(&rep["version"])));
+    h.push_str(&format!("<p>{}: <a href=\"{SOURCE}\">{SOURCE}</a></p>\n<p>{}</p>\n<p>{}</p>\n</footer>\n",
         t("Quelltext", "Source code"),
         t("Alle Einzelwerte stehen in den Dateien .tsv, .variants.tsv, .exons.tsv, .sv.tsv und .json neben dieser Seite.", "All values are in the files .tsv, .variants.tsv, .exons.tsv, .sv.tsv and .json next to this page."),
         t("Nur für Forschung (RUO). Kein Medizinprodukt. Vor jeder medizinischen Entscheidung sind die Bestätigung in einem akkreditierten Labor und eine humangenetische Beratung nötig.",
@@ -440,6 +533,30 @@ fn files_plain(rep: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// the page holds both languages and both tabs, switches without JavaScript, the charts with
+    /// captions and the decisions
+    #[test]
+    fn page_shows_everything() {
+        let rep = serde_json::json!({"sample": "S1", "schema": "genome.brca12.v2", "version": "9", "input": {"files": ["S1.bam"]},
+            "exon_copy_number": {"enabled": true, "gc_slope_per_10pct": 0.04, "gc_slope_limit": 0.2, "min_quality": 10},
+            "thresholds": {"min_mapq": 20}, "read_qc": {}, "annotation_sources": {},
+            "genes": [{"gene": "BRCA1", "result": "none", "transcript": {"refseq": "NM_007294.4"}, "statement": {"de": "BRCA1: x", "en": "BRCA1: y"}, "coverage": {}}],
+            "exons": [{"gene": "BRCA1", "exon": 1, "label": "Exon 1", "start": 43125270, "end": 43125483, "mean_depth": 30.0, "pct20x": 100.0, "status": "ok", "copy_number": {"log2_deviation": 0.1, "copy_number": 2}},
+                      {"gene": "BRCA1", "exon": 2, "label": "Exon 2", "start": 43124016, "end": 43124115, "mean_depth": 12.0, "pct20x": 40.0, "status": "uncertain", "copy_number": {"log2_deviation": -0.9, "copy_number": 1}}],
+            "variants": [{"gene": "BRCA1", "pos": 43124063, "filter": "PASS", "allele_fraction": 0.5, "class": "pathogenic", "in_gene_region": true, "hgvs_c": "NM_007294.4:c.34C>T"}],
+            "decisions": [{"step": "result", "subject": "BRCA1", "decision": "none", "reason": "no finding", "values": {"coding_depth": 30.0}}]});
+        let p = render(&rep);
+        for x in ["id=\"L-de\"", "id=\"L-en\"", "id=\"T-r\"", "id=\"T-d\"", "<label for=\"T-d\">Details</label>", "body:has(#T-d:checked) section.tab-r"] {
+            assert!(p.contains(x), "{x} missing");
+        }
+        assert_eq!(p.matches("<figure").count(), 2 * 4, "gene map, depth, allele fraction and copy number per language");
+        assert!(p.contains("Abbildung 1:") && p.contains("Figure 4:"));
+        assert!(p.contains("no finding") && p.contains("coding_depth 30.0"));
+        assert!(p.contains("GC-Steigung der Probe: 0,040") && p.contains("GC slope of the sample: 0.040"));
+        assert!(!p.contains("NaN") && !p.contains("undefined"));
+        assert!(p.contains("https://doi.org/10.5281/zenodo.24173638") && p.contains("orcid.org/0009-0001-3351-1179"));
+    }
 
     #[test]
     fn escapes_and_dates() {

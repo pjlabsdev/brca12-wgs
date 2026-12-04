@@ -8,19 +8,13 @@ pub fn open_reader(p: &str) -> Box<dyn BufRead> {
     try_open_reader(p).unwrap_or_else(|e| panic!("{p}: {e}"))
 }
 
-/// end the run with a plain message (no panic trace) and exit code 1
-pub fn die(msg: &str) -> ! {
-    eprintln!("error: {msg}");
-    std::process::exit(1)
-}
-
 /// errors that a pause cannot cure: the content itself is wrong
 pub fn permanent(e: &std::io::Error) -> bool {
     matches!(e.kind(), std::io::ErrorKind::InvalidData | std::io::ErrorKind::InvalidInput)
 }
 
 fn bad(msg: String) -> std::io::Error {
-    std::io::Error::new(std::io::ErrorKind::InvalidData, msg)
+    std::io::Error::new(std::io::ErrorKind::InvalidData, format!("BW-E016 {msg}"))
 }
 
 pub struct Fq {
@@ -153,15 +147,17 @@ impl PairedFq {
                 Ok(x) => return x,
                 Err(e) => {
                     if permanent(&e) || e.kind() == std::io::ErrorKind::UnexpectedEof {
-                        die(&format!("{} / {}: {e}", self.paths[0], self.paths[1]));
+                        let (code, m) = crate::errors::classify(&e);
+                        crate::errors::fail(code, &format!("{} / {}: {m}", self.paths[0], self.paths[1]));
                     }
                     self.rd = None;
                     attempt += 1;
                     if attempt > tries {
-                        die(&format!("{}: {e} (gave up after {tries} retries)", self.paths[0]));
+                        crate::errors::fail("BW-E015", &format!("{}: {e} (gave up after {tries} retries)", self.paths[0]));
                     }
                     let wait = backoff(attempt);
                     eprintln!("[input] {}: I/O error after {} pairs: {e}; retry {attempt}/{tries} in {wait}s", self.paths[0], self.done);
+                    crate::runlog::decision("read_input", "I/O error", &format!("retry {attempt}/{tries} in {wait}s"), "a short I/O error (e.g. a disconnecting drive) is bridged by reopening the files", serde_json::json!({"pairs_done": self.done, "error": e.to_string()}));
                     std::thread::sleep(std::time::Duration::from_secs(wait));
                 }
             }

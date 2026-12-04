@@ -863,6 +863,21 @@ pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u6
             if std::env::var("BRCA12_DEBUG_POS").ok().and_then(|v| v.parse::<u64>().ok()).is_some_and(|d| site.iter().any(|&a| cl[a].pos + 1 == d)) {
                 eprintln!("sigs {sigs:?} gts {gts:?} artifact {artifact:?}");
             }
+            // --trace chrom:pos: genotype likelihoods and the outcome of the site in the run log
+            // (alleles and numbers only, no read sequences)
+            if crate::runlog::tracing() && site.iter().any(|&a| crate::runlog::traced_pos(chrom, cl[a].pos + 1)) {
+                let q = (-10.0 * (gts[0].2 - tot)).min(10000.0);
+                crate::runlog::trace(
+                    &format!("{chrom}:{}", cl[site[0]].pos + 1),
+                    if by == 0 { "not called: reference genotype most likely" } else if q < p.call_qual { "not called: QUAL below the minimum" } else { "called" },
+                    serde_json::json!({
+                        "alleles": site.iter().map(|&a| format!("{}:{} {}>{}", chrom, cl[a].pos + 1, String::from_utf8_lossy(&cl[a].r#ref), String::from_utf8_lossy(&cl[a].alt))).collect::<Vec<_>>(),
+                        "reads": rds.len(), "genotype": [bx, by], "qual": (q * 10.0).round() / 10.0, "min_qual": p.call_qual,
+                        "genotype_log10_likelihoods": gts.iter().map(|g| serde_json::json!({"gt": [g.0, g.1], "log10": (g.2 * 100.0).round() / 100.0})).collect::<Vec<_>>(),
+                        "strand_artifact": format!("{artifact:?}"),
+                    }),
+                );
+            }
             if by == 0 {
                 continue;
             }

@@ -4,6 +4,11 @@ Small variants from the program's own caller (no GATK), compared with RTG vcfeva
 and in the coding exons +/- 20 bp, against the same data and truth sets as the 1.1 pipeline (GATK
 HaplotypeCaller). Research use only.
 
+The tables below were counted with RTG vcfeval (default options). From now on every number comes from
+`brca12-validate` ([manual](manual/validate.md)), which counts as vcfeval on GIAB and as
+`vcfeval --ref-overlap` on HPRC; the HPRC indel numbers will change with the next measurement for
+that reason (overlapping truth records in homopolymers now match).
+
 ## GIAB HG001 (1000 Genomes NA12878, 30x)
 
 | region | type | truth | 2.0 TP | 2.0 FP | 2.0 FN | 1.1 TP | 1.1 FP | 1.1 FN |

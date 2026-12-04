@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+- `brca12-validate` (Rust, second program of the repository) is the source of the validation
+  numbers and replaces `validation/giab_benchmark.py` with RTG vcfeval, bcftools and Python:
+  haplotype-aware matching of a call VCF against a truth VCF in the gene loci and exons +/- 20 bp,
+  `summary.tsv`/`summary.json` as before plus `records.tsv` with the verdict of every record, and
+  `collect` for the result tables. On 509 development runs it counts exactly as vcfeval 3.13 in 507
+  (GIAB 205/205 with the default, HPRC 302/304 with `--ref-overlap`, which HPRC's overlapping truth
+  records need; without it vcfeval counts a correct two-allele homopolymer call as 1 FP and 2 FN).
+  Manual page `docs/manual/validate.md`, 8 regression tests.
+- brca12-wgs 2.0, transparency as in kir-wgs and hla-wgs: every analysis writes a run log
+  `PREFIX.log.jsonl` / `PREFIX.log.txt` (schema `genome.log.v1`) with the header (version, platform,
+  parameters, every `BRCA12_*` switch with its default, inputs with size and CRC-32), every step with
+  time and counts, and every automatic decision with its reason (uncertain exons, pathogenic and
+  candidate alleles, exon copy number and the GC gate, structural variants, the result per gene). The
+  decisions are also in `PREFIX.json` (`decisions`). `--trace chrom:pos` (or `BRCA12_TRACE`) logs the
+  genotype likelihoods of the variant sites there. Stable error codes BW-E001 to BW-E099 with what to
+  do; `brca12-wgs diag PREFIX` writes a diagnostic package without reads or results. Manual under
+  `docs/manual/` (one page per command, file and procedure; a test checks commands, switches and
+  links). The 2.0 start file checks for a newer 2.x release (`BRCA12_NO_UPDATE=1` turns it off);
+  `BRCA12_LANG` sets the language of the result page.
+- Windows start for 2.0 (`start/brca12-wgs-2-start.bat` and `.ps1`, as kir-wgs: input and reference
+  asked by drag and drop, reference remembered, progress, update check) and the short guide
+  `start/README-2.txt` for the release packages.
+- Report part for Genome: every analysis also writes `PREFIX.report.json` (schema `genome.report.v1`,
+  as kir-wgs and hla-wgs) with head, the result of each gene and its findings, tables and a chart as
+  data, run quality, method, validation, limits and references, all texts in German and English;
+  `brca12-wgs report PREFIX.json [--text de|en]` writes it again.
+- MCP server `brca12-wgs mcp` (stdio, as kir-wgs): run_start, run_status, run_cancel, result_read,
+  log_read, explain (a gene, an exon or a position, from the decisions and trace of the run log) and
+  version; the manual pages as resources. A failed check of the inputs is now also in the run log.
+- Result page of 2.0: language and tabs switch without JavaScript (radio fields and CSS, as kir-wgs);
+  figures with axes, units and captions: a gene map per gene (exons in gene direction by status,
+  findings, exon copy-number events, structural variants), the depth per exon with the 20x line, the
+  allele fraction of all PASS variants and the exon copy number as log2 deviation with the lines for
+  one and three copies; the Details tab shows the automatic decisions with reason and values and the
+  parameters. Uncertain exons are shown by colour and by a dashed outline. The footer names the
+  version, the author with ORCID, the DOI of all versions and the citation, as on the kir-wgs page.
+- Function figure `docs/ablauf.html` for 2.0 (FASTQ path, analysis, outputs; German): the schema is
+  data (boxes, arrows from box to box), drawn by the page and checked by `tests/ablauf.rs` (every
+  arrow from box edge to box edge, no arrow through another box, every text inside its box, output
+  names and thresholds as in the code, every number as in `validation/results`).
+- `validation/results/fastq_giab_novaseq_2.0.tsv`: the seven GIAB NovaSeq whole genomes of the FASTQ
+  path (own aligner and minimap2), the source of the numbers in the figure page.
+- CI: the Rust program is built and tested on Linux, macOS and Windows. Release packages of 2.x
+  (`.github/workflows/release.yml`): one ZIP per system with the program and the start file, built
+  when a release is published; the tag must match the version in Cargo.toml, CITATION.cff and
+  .zenodo.json. The 1.x start packages are built only for 1.x tags.
 - Result page: the accent colour is the gold of the software report (#a88600; text accent #8a6e00, in the dark scheme #d7af00) instead of terracotta, as in all PJ Labs tools. The result files are unchanged.
 - README: latest release and state of `main`, links to the software report and the research page, new section on brca12-wgs 2.0 (in development) with its measurements, clone address, Delly in the German summary and the licence list, citation with the DOI of all versions.
 - Author ORCID (0009-0001-3351-1179) in `CITATION.cff`, `.zenodo.json`, README, the citation line of the
