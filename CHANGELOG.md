@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Function figure `docs/ablauf.html` for 2.0 (FASTQ path, analysis, outputs; German): the schema is
+  data (boxes, arrows from box to box), drawn by the page and checked by `tests/ablauf.rs` (every
+  arrow from box edge to box edge, no arrow through another box, every text inside its box, output
+  names and thresholds as in the code, every number as in `validation/results`).
+- `validation/results/fastq_giab_novaseq_2.0.tsv`: the seven GIAB NovaSeq whole genomes of the FASTQ
+  path (own aligner and minimap2), the source of the numbers in the figure page.
+- CI: the Rust program is built and tested on Linux, macOS and Windows. Release packages of 2.x
+  (`.github/workflows/release.yml`): one ZIP per system with the program and the start file, built
+  when a release is published; the tag must match the version in Cargo.toml, CITATION.cff and
+  .zenodo.json. The 1.x start packages are built only for 1.x tags.
 - Result page: the accent colour is the gold of the software report (#a88600; text accent #8a6e00, in the dark scheme #d7af00) instead of terracotta, as in all PJ Labs tools. The result files are unchanged.
 - README: latest release and state of `main`, links to the software report and the research page, new section on brca12-wgs 2.0 (in development) with its measurements, clone address, Delly in the German summary and the licence list, citation with the DOI of all versions.
 - Author ORCID (0009-0001-3351-1179) in `CITATION.cff`, `.zenodo.json`, README, the citation line of the
