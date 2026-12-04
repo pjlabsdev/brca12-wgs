@@ -698,7 +698,7 @@ def _main(result, lang, sections_for, disclaimer, limitations):
     parts.append("</section>")
     parts.append(f"<footer><p class='cite'>{esc(t('cite'))}: Jungwirth P. brca12-wgs: BRCA1/BRCA2 germline analysis from "
                  f"whole-genome sequencing (GRCh38), version {esc(str(version))}. Zenodo. "
-                 f"<a href='https://doi.org/{esc(doi)}'>https://doi.org/{esc(doi)}</a></p>"
+                 f"<a href='https://doi.org/{esc(doi)}'>https://doi.org/{esc(doi)}</a> · ORCID <a href='https://orcid.org/0009-0001-3351-1179'>0009-0001-3351-1179</a></p>"
                  f"<p>{esc(t('research'))}: <a href='{RESEARCH_URL}'>{RESEARCH_URL}</a> · {esc(t('source'))}: "
                  f"<a href='{SOURCE_URL}'>{SOURCE_URL}</a></p>"
                  f"<p>{esc(t('files', p=prefix))}</p><p>{esc(disclaimer)}</p></footer></main>")
