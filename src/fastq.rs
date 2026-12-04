@@ -773,6 +773,10 @@ pub fn to_bam(r1: &str, r2: &str, reference: &str, regions: &[(String, u64, u64,
                 break;
             }
             n += b1.len() as u64;
+            // sign of life in the run log every 20 million pairs (the total is not known in advance)
+            if n % 20_000_000 < b1.len() as u64 {
+                crate::runlog::note("align", &format!("{n} read pairs read"));
+            }
             if tx.send((b1, b2)).is_err() {
                 break;
             }
@@ -849,8 +853,9 @@ pub fn to_bam(r1: &str, r2: &str, reference: &str, regions: &[(String, u64, u64,
     }
     let total = reader.join().map_err(|_| io::Error::other("FASTQ reader failed"))??;
     eprintln!("brca12-wgs: {total} read pairs read, {kept} aligned to BRCA1/BRCA2 and the control windows ({:.0} s)", t0.elapsed().as_secs_f64());
+    crate::runlog::note("align", &format!("{total} read pairs read, {kept} kept (genome-unique 31-mers of the targets in at least one mate), {} not of the targets", total - kept));
     if kept == 0 {
-        return Err(io::Error::other("no read pair of BRCA1/BRCA2 in the FASTQ files (wrong files or reference?)"));
+        return Err(crate::errors::err("BW-E018", "no read pair of BRCA1/BRCA2 in the FASTQ files (wrong files or reference?)"));
     }
     mark_duplicates(&mut recs);
     recs.sort_by(|a, b| (a.tid, a.pos, a.flag & 0x4, &a.name).cmp(&(b.tid, b.pos, b.flag & 0x4, &b.name)));

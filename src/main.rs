@@ -6,14 +6,19 @@ mod assemble;
 mod caller;
 mod cancer;
 mod coverage;
+mod errors;
 mod exon_cnv;
 mod exons;
 mod fastq;
 mod hgvs;
+mod charts;
 mod html;
+mod mcp;
 mod output;
 mod reads;
 mod readstats;
+mod report;
+mod runlog;
 mod sv;
 mod util;
 
@@ -29,8 +34,16 @@ usage:
       the analysis: writes OUTPREFIX.tsv (one line per gene), OUTPREFIX.variants.tsv (one line per
       small variant with HGVS, ClinVar and gnomAD), OUTPREFIX.exons.tsv (one line per exon with its
       certainty) and OUTPREFIX.json (schema genome.brca12.v2); see docs/output-2.md
+      a run also writes its log PREFIX.log.jsonl and PREFIX.log.txt (schema genome.log.v1);
+      --trace chr17:43064827,BRCA2_ex11 (or BRCA12_TRACE) follows positions, genes or exons in detail
   brca12-wgs html PREFIX.json
       the result page PREFIX.html again from PREFIX.json
+  brca12-wgs report PREFIX.json [--text de|en]
+      the report part for Genome PREFIX.report.json (genome.report.v1) again; --text prints it as text
+  brca12-wgs mcp
+      MCP server over stdio for Claude and other agents: start runs, read status, results and log
+  brca12-wgs diag PREFIX
+      PREFIX.diag.tar with the run log and the program version (no reads, no results) for a bug report
   brca12-wgs coverage <BAM|CRAM> [--reference REF.fa] [--exons EXONS.bed] [--min-mapq 20]
       exon depth like mosdepth (MAPQ filter, flags 0x704 skipped, mate overlap once):
       name, mean depth and bases >= 10/20/30x per exon, tab-separated on stdout
@@ -149,9 +162,9 @@ fn cmd_readqc(args: &[String]) -> io::Result<()> {
 /// wrong path, a missing index or a read-only folder is reported at once and not after minutes
 fn preflight(inputs: &[&str], reference: Option<&str>, out: &str) {
     let need = |p: &str, what: &str| match std::fs::metadata(p) {
-        Err(e) => util::die(&format!("{what} not found: {p} ({e})")),
-        Ok(m) if m.is_file() && m.len() == 0 => util::die(&format!("{what} is empty: {p}")),
-        Ok(m) if m.is_dir() => util::die(&format!("{what} is a folder, not a file: {p}")),
+        Err(e) => errors::fail(if what.starts_with("reference") { "BW-E017" } else { "BW-E010" }, &format!("{what} not found: {p} ({e})")),
+        Ok(m) if m.is_file() && m.len() == 0 => errors::fail("BW-E011", &format!("{what} is empty: {p}")),
+        Ok(m) if m.is_dir() => errors::fail("BW-E012", &format!("{what} is a folder, not a file: {p}")),
         Ok(_) => {}
     };
     for p in inputs {
@@ -165,7 +178,7 @@ fn preflight(inputs: &[&str], reference: Option<&str>, out: &str) {
             vec![]
         };
         if !cands.is_empty() && !cands.iter().any(|c| std::path::Path::new(c).is_file()) {
-            util::die(&format!("index not found for {p}: expected {}", cands.join(" or ")));
+            errors::fail("BW-E013", &format!("index not found for {p}: expected {}", cands.join(" or ")));
         }
     }
     match reference {
@@ -173,11 +186,11 @@ fn preflight(inputs: &[&str], reference: Option<&str>, out: &str) {
             need(r, "reference FASTA");
             need(&format!("{r}.fai"), "reference FASTA index (.fai)");
         }
-        None => util::die("--reference REF.fa is needed (GRCh38 FASTA with .fai)"),
+        None => errors::fail("BW-E017", "--reference REF.fa is needed (GRCh38 FASTA with .fai)"),
     }
     if let Some(dir) = std::path::Path::new(out).parent().filter(|d| !d.as_os_str().is_empty()) {
         if let Err(e) = std::fs::create_dir_all(dir) {
-            util::die(&format!("cannot create the output folder {}: {e}", dir.display()));
+            errors::fail("BW-E020", &format!("cannot create the output folder {}: {e}", dir.display()));
         }
     }
     let probe = format!("{out}.tsv");
@@ -188,7 +201,7 @@ fn preflight(inputs: &[&str], reference: Option<&str>, out: &str) {
                 let _ = std::fs::remove_file(&probe);
             }
         }
-        Err(e) => util::die(&format!("cannot write results to {probe}: {e}")),
+        Err(e) => errors::fail("BW-E020", &format!("cannot write results to {probe}: {e}")),
     }
 }
 
@@ -208,6 +221,35 @@ fn cmd_run(args: &[String]) -> io::Result<()> {
         [".fq", ".fastq", ".fq.gz", ".fastq.gz"].iter().any(|x| l.ends_with(x))
     };
     let reference = arg(args, "--reference");
+    // run log PREFIX.log.jsonl / PREFIX.log.txt (genome.log.v1) from here on
+    let fastq_in = matches!(pos.as_slice(), [a, b, _, ..] if is_fq(a) && is_fq(b));
+    let out_prefix = match pos.as_slice() {
+        [_, _, p, ..] if fastq_in => p.as_str(),
+        [_, p, ..] => p.as_str(),
+        _ => "",
+    };
+    if !out_prefix.is_empty() {
+        // the output folder first, so that also a failed check of the inputs is in the log
+        if let Some(dir) = std::path::Path::new(out_prefix).parent().filter(|d| !d.as_os_str().is_empty()) {
+            if let Err(e) = std::fs::create_dir_all(dir) {
+                errors::fail("BW-E020", &format!("cannot create the output folder {}: {e}", dir.display()));
+            }
+        }
+        if let Err(e) = runlog::start(out_prefix) {
+            errors::fail("BW-E020", &format!("cannot write the run log {out_prefix}.log.jsonl: {e}"));
+        }
+        let inputs: Vec<serde_json::Value> = pos[..if fastq_in { 2 } else { 1 }].iter().map(|p| runlog::file_info(p)).collect();
+        let threads = arg(args, "--threads").and_then(|v| v.parse::<usize>().ok()).unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4));
+        runlog::header(
+            if fastq_in { "fastq" } else { "aligned" },
+            &std::env::args().collect::<Vec<_>>(),
+            serde_json::json!({"threads": threads, "exons": arg(args, "--exons").unwrap_or("built-in MANE Select exons".into()),
+                               "regions": arg(args, "--regions").unwrap_or("built-in gene regions".into()), "calling_padding": 200,
+                               "trace": arg(args, "--trace")}),
+            inputs,
+            reference.as_deref().map(|r| serde_json::json!({"fasta": runlog::file_info(r), "fai": runlog::file_info(&format!("{r}.fai"))})).unwrap_or_default(),
+        );
+    }
     // paired FASTQ: R1 R2 OUTPREFIX -> the reads of BRCA1/BRCA2 are aligned to OUTPREFIX.bam first
     match pos.as_slice() {
         [a, b, p, ..] if is_fq(a) && is_fq(b) => preflight(&[a.as_str(), b.as_str()], reference.as_deref(), p),
@@ -224,7 +266,9 @@ fn cmd_run(args: &[String]) -> io::Result<()> {
             }
             let threads = arg(args, "--threads").and_then(|v| v.parse().ok()).unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4));
             rayon::ThreadPoolBuilder::new().num_threads(threads).build_global().ok();
+            let st = runlog::begin("align");
             fq_bam = fastq::to_bam(a, b, reference, &regions, p, threads)?;
+            st.end(serde_json::json!({"bam": format!("{p}.bam")}));
             (fq_bam.as_str(), p.as_str())
         }
         [i, p, ..] => (i.as_str(), p.as_str()),
@@ -238,7 +282,16 @@ fn cmd_run(args: &[String]) -> io::Result<()> {
     let t0 = std::time::Instant::now();
     output::run(&output::Run { input, reference: reference.as_deref(), prefix, exons: &exons_bed, regions: &regions,
                                calling_padding: 200, settings: &exons::DEFAULT })?;
-    eprintln!("brca12-wgs: {prefix}.html, {prefix}.tsv, {prefix}.variants.tsv, {prefix}.exons.tsv, {prefix}.sv.tsv, {prefix}.json ({:.1} s)", t0.elapsed().as_secs_f64());
+    // report part for Genome (genome.report.v1), from PREFIX.json and the log header
+    let st = runlog::begin("report_part");
+    let part = report::write(prefix).map_err(|e| errors::err("BW-E020", e))?;
+    st.end(serde_json::json!({"file": part.rsplit(['/', '\\']).next().unwrap_or(&part)}));
+    let mut outputs: Vec<String> = ["html", "tsv", "variants.tsv", "exons.tsv", "sv.tsv", "json", "report.json"].iter().map(|x| format!("{prefix}.{x}")).collect();
+    if fastq_in {
+        outputs.insert(0, format!("{prefix}.bam"));
+    }
+    runlog::finish(true, outputs.iter().map(|o| o.rsplit(['/', '\\']).next().unwrap_or(o).to_string()).collect());
+    eprintln!("brca12-wgs: {prefix}.html, {prefix}.tsv, {prefix}.variants.tsv, {prefix}.exons.tsv, {prefix}.sv.tsv, {prefix}.json, {prefix}.report.json ({:.1} s)", t0.elapsed().as_secs_f64());
     Ok(())
 }
 
@@ -357,7 +410,12 @@ fn cmd_pileup(args: &[String]) -> io::Result<()> {
 }
 
 fn main() {
+    errors::install_panic_hook();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // elements followed in detail: --trace chr17:43064827,BRCA2_ex11 or BRCA12_TRACE
+    let trace: Vec<String> = arg(&args, "--trace").or_else(|| std::env::var("BRCA12_TRACE").ok())
+        .map(|v| v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+    runlog::set_trace(trace);
     let res = match args.first().map(|s| s.as_str()) {
         Some("coverage") => cmd_coverage(&args[1..]),
         Some("depth") => cmd_depth(&args[1..]),
@@ -369,6 +427,18 @@ fn main() {
         Some("exon-cnv") => cmd_exon_cnv(&args[1..]),
         Some("sv") => cmd_sv(&args[1..]),
         Some("html") => cmd_html(&args[1..]),
+        Some("mcp") => {
+            mcp::run();
+            Ok(())
+        }
+        Some("report") => {
+            report::run(&args[1..]);
+            Ok(())
+        }
+        Some("diag") => {
+            runlog::diag(&args[1..]);
+            Ok(())
+        }
         Some("--version") | Some("-V") => {
             println!("brca12-wgs {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -380,7 +450,7 @@ fn main() {
         }
     };
     if let Err(e) = res {
-        eprintln!("error: {e}");
-        std::process::exit(1);
+        let (code, msg) = errors::classify(&e);
+        errors::fail(code, &msg);
     }
 }
