@@ -11,6 +11,7 @@ Research use only.
 |---|---|
 | `brca12-wgs INPUT.bam\|cram OUTPREFIX --reference REF.fa`, `brca12-wgs R1.fastq.gz R2.fastq.gz OUTPREFIX --reference REF.fa` | [Analysis](run.md) |
 | `brca12-wgs html PREFIX.json` | [Result page again](html.md) |
+| `brca12-wgs report PREFIX.json [--text de\|en]` | [Report part for Genome](report.md) |
 | `brca12-wgs diag PREFIX` | [Diagnostic package](diag.md) |
 | `brca12-wgs coverage BAM` | [Exon coverage](coverage.md) |
 | `brca12-wgs depth BAM chrom:start-end` | [Depth per base](depth.md) |
@@ -28,6 +29,7 @@ Research use only.
 | File | Page |
 |---|---|
 | `PREFIX.tsv`, `PREFIX.variants.tsv`, `PREFIX.exons.tsv`, `PREFIX.sv.tsv`, `PREFIX.json` (`genome.brca12.v2`), `PREFIX.html`, `PREFIX.bam` | [Output](../output-2.md) |
+| `PREFIX.report.json` (`genome.report.v1`) | [Report part](report.md) |
 | `PREFIX.log.jsonl`, `PREFIX.log.txt` | [Run log](log.md) |
 | error codes `BW-Ennn` | [Error codes](errors.md) |
 | `BRCA12_*` environment variables | [Switches](switches.md) |

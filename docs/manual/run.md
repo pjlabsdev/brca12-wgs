@@ -17,7 +17,8 @@ the output folder can be written ([error codes](errors.md) BW-E010 to BW-E020). 
 short I/O errors (pause, reopen, continue; `BRCA12_IO_RETRIES`).
 
 Written: `OUTPREFIX.tsv`, `.variants.tsv`, `.exons.tsv`, `.sv.tsv`, `.json`, `.html` (see
-[output](../output-2.md)) and the [run log](log.md) `OUTPREFIX.log.jsonl` / `.log.txt`.
+[output](../output-2.md)), the [report part](report.md) `OUTPREFIX.report.json` and the
+[run log](log.md) `OUTPREFIX.log.jsonl` / `.log.txt`.
 
 `--trace chr17:43064827,BRCA2_ex11` (or `BRCA12_TRACE`) writes the genotype likelihoods and the outcome
 of every variant site within 10 bp of a named position to the run log.

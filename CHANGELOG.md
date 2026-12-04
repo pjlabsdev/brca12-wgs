@@ -13,6 +13,10 @@
   `docs/manual/` (one page per command, file and procedure; a test checks commands, switches and
   links). The 2.0 start file checks for a newer 2.x release (`BRCA12_NO_UPDATE=1` turns it off);
   `BRCA12_LANG` sets the language of the result page.
+- Report part for Genome: every analysis also writes `PREFIX.report.json` (schema `genome.report.v1`,
+  as kir-wgs and hla-wgs) with head, the result of each gene and its findings, tables and a chart as
+  data, run quality, method, validation, limits and references, all texts in German and English;
+  `brca12-wgs report PREFIX.json [--text de|en]` writes it again.
 - Result page: the accent colour is the gold of the software report (#a88600; text accent #8a6e00, in the dark scheme #d7af00) instead of terracotta, as in all PJ Labs tools. The result files are unchanged.
 - README: latest release and state of `main`, links to the software report and the research page, new section on brca12-wgs 2.0 (in development) with its measurements, clone address, Delly in the German summary and the licence list, citation with the DOI of all versions.
 - Author ORCID (0009-0001-3351-1179) in `CITATION.cff`, `.zenodo.json`, README, the citation line of the

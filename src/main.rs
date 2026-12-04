@@ -15,6 +15,7 @@ mod html;
 mod output;
 mod reads;
 mod readstats;
+mod report;
 mod runlog;
 mod sv;
 mod util;
@@ -35,6 +36,8 @@ usage:
       --trace chr17:43064827,BRCA2_ex11 (or BRCA12_TRACE) follows positions, genes or exons in detail
   brca12-wgs html PREFIX.json
       the result page PREFIX.html again from PREFIX.json
+  brca12-wgs report PREFIX.json [--text de|en]
+      the report part for Genome PREFIX.report.json (genome.report.v1) again; --text prints it as text
   brca12-wgs diag PREFIX
       PREFIX.diag.tar with the run log and the program version (no reads, no results) for a bug report
   brca12-wgs coverage <BAM|CRAM> [--reference REF.fa] [--exons EXONS.bed] [--min-mapq 20]
@@ -269,12 +272,16 @@ fn cmd_run(args: &[String]) -> io::Result<()> {
     let t0 = std::time::Instant::now();
     output::run(&output::Run { input, reference: reference.as_deref(), prefix, exons: &exons_bed, regions: &regions,
                                calling_padding: 200, settings: &exons::DEFAULT })?;
-    let mut outputs: Vec<String> = ["html", "tsv", "variants.tsv", "exons.tsv", "sv.tsv", "json"].iter().map(|x| format!("{prefix}.{x}")).collect();
+    // report part for Genome (genome.report.v1), from PREFIX.json and the log header
+    let st = runlog::begin("report_part");
+    let part = report::write(prefix).map_err(|e| errors::err("BW-E020", e))?;
+    st.end(serde_json::json!({"file": part.rsplit(['/', '\\']).next().unwrap_or(&part)}));
+    let mut outputs: Vec<String> = ["html", "tsv", "variants.tsv", "exons.tsv", "sv.tsv", "json", "report.json"].iter().map(|x| format!("{prefix}.{x}")).collect();
     if fastq_in {
         outputs.insert(0, format!("{prefix}.bam"));
     }
     runlog::finish(true, outputs.iter().map(|o| o.rsplit(['/', '\\']).next().unwrap_or(o).to_string()).collect());
-    eprintln!("brca12-wgs: {prefix}.html, {prefix}.tsv, {prefix}.variants.tsv, {prefix}.exons.tsv, {prefix}.sv.tsv, {prefix}.json ({:.1} s)", t0.elapsed().as_secs_f64());
+    eprintln!("brca12-wgs: {prefix}.html, {prefix}.tsv, {prefix}.variants.tsv, {prefix}.exons.tsv, {prefix}.sv.tsv, {prefix}.json, {prefix}.report.json ({:.1} s)", t0.elapsed().as_secs_f64());
     Ok(())
 }
 
@@ -410,6 +417,10 @@ fn main() {
         Some("exon-cnv") => cmd_exon_cnv(&args[1..]),
         Some("sv") => cmd_sv(&args[1..]),
         Some("html") => cmd_html(&args[1..]),
+        Some("report") => {
+            report::run(&args[1..]);
+            Ok(())
+        }
         Some("diag") => {
             runlog::diag(&args[1..]);
             Ok(())

@@ -46,6 +46,7 @@ A run that ends without `end_run` was interrupted (killed, power loss). A run th
 | `exon_copy_number` | `enabled`, `calls`, `hints`, `gc_slope_per_10pct` |
 | `structural_variants` | `rows`, `pathogenic`, `candidate` |
 | `write_results` | `files` |
+| `report_part` | `file` |
 
 ## Decisions
 
