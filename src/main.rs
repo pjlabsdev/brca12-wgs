@@ -11,6 +11,7 @@ mod exon_cnv;
 mod exons;
 mod fastq;
 mod hgvs;
+mod charts;
 mod html;
 mod mcp;
 mod output;
