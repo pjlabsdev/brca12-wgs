@@ -6,6 +6,11 @@ GRCh38 reference FASTA, which it remembers in `~/.brca12-wgs/reference` (or take
 `BRCA12_WGS_REF`). Then it runs the [analysis](run.md) with a progress display, writes everything to
 `~/Downloads/brca12-wgs-SAMPLE` and opens the result page.
 
+On Windows `start/brca12-wgs-2-start.bat` (in the package `brca12-wgs-start.bat`) runs
+`brca12-wgs-start.ps1` in PowerShell with the same questions, display and update check; it remembers
+the reference in `%USERPROFILE%\.brca12-wgs\reference`. `start/README-2.txt` is the short guide in the
+release packages.
+
 | Variable | Effect |
 |---|---|
 | `BRCA12_LANG` | `de` or `en` for the start file and the result page |

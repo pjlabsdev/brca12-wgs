@@ -100,6 +100,7 @@ fn every_switch_documented() {
     }
     // the start file of 2.0 (the 1.1 start file belongs to the Nextflow pipeline and its own docs)
     vars.extend(env_names(&read("start/brca12-wgs-2-start.command")));
+    vars.extend(env_names(&read("start/brca12-wgs-2-start.ps1")));
     assert!(vars.contains("BRCA12_CNV_GATE"), "no variables found");
     for v in &vars {
         assert!(documented(&doc, v), "{v} is read by the program but not in docs/manual/switches.md or start-file.md");

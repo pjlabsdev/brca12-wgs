@@ -13,6 +13,9 @@
   `docs/manual/` (one page per command, file and procedure; a test checks commands, switches and
   links). The 2.0 start file checks for a newer 2.x release (`BRCA12_NO_UPDATE=1` turns it off);
   `BRCA12_LANG` sets the language of the result page.
+- Windows start for 2.0 (`start/brca12-wgs-2-start.bat` and `.ps1`, as kir-wgs: input and reference
+  asked by drag and drop, reference remembered, progress, update check) and the short guide
+  `start/README-2.txt` for the release packages.
 - Report part for Genome: every analysis also writes `PREFIX.report.json` (schema `genome.report.v1`,
   as kir-wgs and hla-wgs) with head, the result of each gene and its findings, tables and a chart as
   data, run quality, method, validation, limits and references, all texts in German and English;
