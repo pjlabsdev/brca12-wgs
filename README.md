@@ -65,7 +65,8 @@ or paired whole-genome FASTQ to the result page, with its own aligner, caller, e
 structural-variant module, HGVS names and annotation. It is not released, and the start packages
 still run the 1.1 pipeline. Output: [docs/output-2.md](docs/output-2.md) (schema
 `genome.brca12.v2`); measurements: [docs/validation-2.md](docs/validation-2.md) and the section
-"Unreleased" of [CHANGELOG.md](CHANGELOG.md).
+"Unreleased" of [CHANGELOG.md](CHANGELOG.md); how it works, step by step:
+[docs/ablauf.html](docs/ablauf.html) (German; open the file in a browser).
 
 ```bash
 cargo build --release

@@ -1,0 +1,14 @@
+# brca12-wgs 2.0 FASTQ path, GIAB NovaSeq PCR-free 30x whole genomes against GIAB v4.2.1, gene loci
+# measured on the Mac (M5, whole GRCh38 no-ALT), main f58f6cd (own aligner) and the same program with minimap2
+# runtime_s: HG001 alone, one after the other without other load
+sample	snv_tp	snv_fn	snv_fp	indel_tp	indel_fn	indel_fp	exon_errors	runtime_s
+HG001	267	2	1	49	0	0	0	557
+HG002	95	0	0	20	0	0	0	-
+HG003	262	1	2	46	1	1	0	-
+HG004	86	0	0	21	0	0	0	-
+HG005	255	0	0	32	0	0	0	-
+HG006	253	0	5	45	1	2	0	-
+HG007	116	1	5	20	1	1	0	-
+all	1334	4	13	233	3	4	0	-
+minimap2_all	1333	5	44	231	5	4	0	-
+minimap2_HG001	-	-	-	-	-	-	-	549
