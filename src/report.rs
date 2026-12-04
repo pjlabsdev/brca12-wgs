@@ -347,7 +347,7 @@ mod tests {
     /// the validation numbers stand in docs/validation-2.md
     #[test]
     fn validation_numbers_documented() {
-        let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/validation-2.md")).unwrap();
+        let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/validation-2.md")).unwrap().replace('\r', "");
         let row = |region: &str, ty: &str| -> Vec<u64> {
             let l = doc.lines().find(|l| l.starts_with(&format!("| {region} | {ty} |"))).unwrap_or_else(|| panic!("row {region} {ty} missing"));
             l.split('|').skip(3).filter_map(|x| x.trim().parse().ok()).collect()
