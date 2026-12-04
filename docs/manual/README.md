@@ -24,6 +24,7 @@ Research use only.
 | `brca12-wgs sv BAM` | [Structural variants](sv.md) |
 | `brca12-wgs pileup BAM chrom:pos` | [Bases at one position](pileup.md) |
 | `brca12-wgs --version` (or `-V`) | the version of the program |
+| `brca12-validate compare`, `brca12-validate collect` | [Validation program](validate.md) |
 
 ## Files
 

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `brca12-validate` (Rust, second program of the repository) is the source of the validation
+  numbers and replaces `validation/giab_benchmark.py` with RTG vcfeval, bcftools and Python:
+  haplotype-aware matching of a call VCF against a truth VCF in the gene loci and exons +/- 20 bp,
+  `summary.tsv`/`summary.json` as before plus `records.tsv` with the verdict of every record, and
+  `collect` for the result tables. On 509 development runs it counts exactly as vcfeval 3.13 in 507
+  (GIAB 205/205 with the default, HPRC 302/304 with `--ref-overlap`, which HPRC's overlapping truth
+  records need; without it vcfeval counts a correct two-allele homopolymer call as 1 FP and 2 FN).
+  Manual page `docs/manual/validate.md`, 8 regression tests.
 - brca12-wgs 2.0, transparency as in kir-wgs and hla-wgs: every analysis writes a run log
   `PREFIX.log.jsonl` / `PREFIX.log.txt` (schema `genome.log.v1`) with the header (version, platform,
   parameters, every `BRCA12_*` switch with its default, inputs with size and CRC-32), every step with

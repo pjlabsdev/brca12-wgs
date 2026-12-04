@@ -1,0 +1,805 @@
+//! brca12-validate: source of every validation number of brca12-wgs.
+//!
+//! `compare` measures a call VCF against a truth VCF (GIAB v4.2.1, HPRC assemblies) inside
+//! BRCA1/BRCA2. Matching is haplotype-aware like RTG vcfeval: variants that lie close together
+//! are grouped, and a group of calls matches a group of truth records when both produce the same
+//! pair of haplotype sequences; the genotype must agree. Within a group the largest matching
+//! subset wins, the rest are false positives (calls) or false negatives (truth).
+//! Writes summary.tsv and summary.json in the layout of the former giab_benchmark.py.
+//!
+//! `collect` turns many summary.json files (plus exon tables and run times) into one result
+//! table under validation/results, which README, docs/ablauf.html and the paper read.
+
+use flate2::read::MultiGzDecoder;
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const USAGE: &str = "brca12-validate: validation numbers for brca12-wgs (research use only)
+
+usage:
+  brca12-validate compare --sample S --calls CALLS.vcf[.gz] --truth TRUTH.vcf[.gz]
+      --truth-bed CONFIDENT.bed --regions assets/brca12_regions.bed
+      --exons assets/brca12_exons.bed --reference GRCh38.fa --outdir DIR
+      [--targets TARGETS.bed]
+  brca12-validate collect --out TABLE.tsv [--region gene_loci] [--runtimes TIMES.tsv]
+      SAMPLE=DIR [SAMPLE=DIR ...]
+      (DIR holds benchmark/summary.json and optionally SAMPLE.exons.tsv; TIMES.tsv has
+       columns sample and runtime_s)
+";
+
+/// Gap (bp) below which neighbouring variants are evaluated together. Indels in short repeats
+/// can be written at different positions; 50 bp covers every repeat difference seen in the
+/// GIAB/HPRC BRCA1/BRCA2 calls (largest observed shift: 26 bp).
+const CLUSTER_GAP: i64 = 50;
+/// Largest group size evaluated exhaustively; larger groups fall back to exact allele matching.
+const MAX_EXHAUSTIVE: usize = 10;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let res = match args.first().map(String::as_str) {
+        Some("compare") => compare_cmd(&args[1..]),
+        Some("collect") => collect_cmd(&args[1..]),
+        Some("-h") | Some("--help") => {
+            print!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Some("--version") => {
+            println!("brca12-validate {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        _ => {
+            eprint!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match res {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("brca12-validate: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn opts(args: &[String]) -> Result<(HashMap<String, String>, Vec<String>), String> {
+    let mut m = HashMap::new();
+    let mut rest = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if let Some(k) = args[i].strip_prefix("--") {
+            let v = args.get(i + 1).ok_or(format!("--{k} needs a value"))?;
+            m.insert(k.to_string(), v.clone());
+            i += 2;
+        } else {
+            rest.push(args[i].clone());
+            i += 1;
+        }
+    }
+    Ok((m, rest))
+}
+
+fn need<'a>(m: &'a HashMap<String, String>, k: &str) -> Result<&'a str, String> {
+    m.get(k).map(String::as_str).ok_or(format!("missing --{k}"))
+}
+
+// ---------------------------------------------------------------- regions
+
+type Region = (String, i64, i64);
+
+fn read_bed(path: &str, names: Option<&[&str]>) -> Result<Vec<Region>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if line.trim().is_empty() || line.starts_with('#') || line.starts_with("track") || line.starts_with("browser") {
+            continue;
+        }
+        let f: Vec<&str> = line.split('\t').collect();
+        if f.len() < 3 {
+            return Err(format!("{path}: short BED line"));
+        }
+        if let Some(n) = names {
+            if f.len() < 4 || !n.iter().any(|p| f[3].starts_with(p)) {
+                continue;
+            }
+        }
+        let s: i64 = f[1].trim().parse().map_err(|_| format!("{path}: bad start"))?;
+        let e: i64 = f[2].trim().parse().map_err(|_| format!("{path}: bad end"))?;
+        out.push((f[0].to_string(), s, e));
+    }
+    Ok(out)
+}
+
+fn merge(mut r: Vec<Region>) -> Vec<Region> {
+    r.sort();
+    let mut out: Vec<Region> = Vec::new();
+    for (c, s, e) in r {
+        if let Some(last) = out.last_mut() {
+            if last.0 == c && s <= last.2 {
+                last.2 = last.2.max(e);
+                continue;
+            }
+        }
+        out.push((c, s, e));
+    }
+    out
+}
+
+fn intersect(a: &[Region], b: &[Region]) -> Vec<Region> {
+    let (a, b) = (merge(a.to_vec()), merge(b.to_vec()));
+    let mut out = Vec::new();
+    for (c, s, e) in &a {
+        for (c2, s2, e2) in &b {
+            if c == c2 && s2 < e && s < e2 {
+                out.push((c.clone(), *s.max(s2), *e.min(e2)));
+            }
+        }
+    }
+    merge(out)
+}
+
+fn bases(r: &[Region]) -> i64 {
+    r.iter().map(|(_, s, e)| e - s).sum()
+}
+
+// ---------------------------------------------------------------- reference
+
+struct Fasta {
+    file: File,
+    index: HashMap<String, (u64, u64, u64, u64)>, // len, offset, line bases, line width
+}
+
+impl Fasta {
+    fn open(path: &str) -> Result<Fasta, String> {
+        let fai = format!("{path}.fai");
+        let text = std::fs::read_to_string(&fai).map_err(|e| format!("{fai}: {e} (index with samtools faidx)"))?;
+        let mut index = HashMap::new();
+        for line in text.lines() {
+            let f: Vec<&str> = line.split('\t').collect();
+            if f.len() < 5 {
+                continue;
+            }
+            let n = |i: usize| f[i].parse::<u64>().map_err(|_| format!("{fai}: bad line"));
+            index.insert(f[0].to_string(), (n(1)?, n(2)?, n(3)?, n(4)?));
+        }
+        Ok(Fasta { file: File::open(path).map_err(|e| format!("{path}: {e}"))?, index })
+    }
+
+    /// Upper-case reference bases [start, end), 0-based.
+    fn fetch(&mut self, chrom: &str, start: i64, end: i64) -> Result<Vec<u8>, String> {
+        let &(len, off, lb, lw) = self.index.get(chrom).ok_or(format!("{chrom} not in reference"))?;
+        let start = start.max(0) as u64;
+        let end = (end.max(0) as u64).min(len);
+        if start >= end {
+            return Ok(Vec::new());
+        }
+        let pos = |p: u64| off + p / lb * lw + p % lb;
+        let (a, b) = (pos(start), pos(end - 1) + 1);
+        self.file.seek(SeekFrom::Start(a)).map_err(|e| e.to_string())?;
+        let mut buf = vec![0u8; (b - a) as usize];
+        self.file.read_exact(&mut buf).map_err(|e| e.to_string())?;
+        Ok(buf.into_iter().filter(|c| !c.is_ascii_whitespace()).map(|c| c.to_ascii_uppercase()).collect())
+    }
+}
+
+// ---------------------------------------------------------------- VCF
+
+#[derive(Clone, Debug)]
+struct Allele {
+    start: i64, // 0-based, after trimming the shared prefix/suffix
+    end: i64,
+    seq: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
+struct Record {
+    chrom: String,
+    span: (i64, i64), // untrimmed REF span, 0-based
+    haps: [Option<usize>; 2], // allele index (into alleles) on each haplotype, None = reference
+    alleles: Vec<Allele>,
+    snv: bool,
+    indel: bool,
+    text: String, // CHROM POS REF ALT GT as in the VCF, for records.tsv
+}
+
+fn trim(pos0: i64, r: &[u8], a: &[u8]) -> Allele {
+    let (mut s, mut re, mut ae) = (0usize, r.len(), a.len());
+    while re > s && ae > s && r[re - 1] == a[ae - 1] {
+        re -= 1;
+        ae -= 1;
+    }
+    while s < re && s < ae && r[s] == a[s] {
+        s += 1;
+    }
+    Allele { start: pos0 + s as i64, end: pos0 + re as i64, seq: a[s..ae].to_vec() }
+}
+
+fn open_text(path: &str) -> Result<Box<dyn BufRead>, String> {
+    let f = File::open(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut head = [0u8; 2];
+    let mut probe = BufReader::new(f);
+    let gz = {
+        let b = probe.fill_buf().map_err(|e| e.to_string())?;
+        b.len() >= 2 && {
+            head.copy_from_slice(&b[..2]);
+            head == [0x1f, 0x8b]
+        }
+    };
+    Ok(if gz { Box::new(BufReader::new(MultiGzDecoder::new(probe))) } else { Box::new(probe) })
+}
+
+/// Reads genotyped, non-filtered records on the chromosomes in `chroms`.
+fn read_vcf(path: &str, chroms: &[String], pass_only: bool) -> Result<Vec<Record>, String> {
+    let mut out = Vec::new();
+    for line in open_text(path)?.lines() {
+        let line = line.map_err(|e| format!("{path}: {e}"))?;
+        if line.starts_with('#') {
+            continue;
+        }
+        let f: Vec<&str> = line.splitn(11, '\t').collect();
+        if f.len() < 10 || !chroms.iter().any(|c| c == f[0]) {
+            continue;
+        }
+        if pass_only && !(f[6] == "PASS" || f[6] == ".") {
+            continue;
+        }
+        let pos: i64 = f[1].parse().map_err(|_| format!("{path}: bad POS"))?;
+        let r = f[3].to_ascii_uppercase();
+        let alts: Vec<String> = f[4].split(',').map(|s| s.to_ascii_uppercase()).collect();
+        let gi = f[8].split(':').position(|k| k == "GT").ok_or(format!("{path}: no GT at {}:{pos}", f[0]))?;
+        let sample = f[9].split('\t').next().unwrap_or("");
+        let gt = sample.split(':').nth(gi).unwrap_or(".");
+        let calls: Vec<Option<usize>> = gt.split(['/', '|']).map(|a| a.parse::<usize>().ok()).collect();
+        let calls: Vec<Option<usize>> = if calls.len() == 1 { vec![calls[0], calls[0]] } else { calls };
+        if calls.len() != 2 || calls.iter().all(|c| c.unwrap_or(0) == 0) {
+            continue;
+        }
+        let pos0 = pos - 1;
+        let mut alleles = Vec::new();
+        let mut idx = HashMap::new();
+        let mut haps = [None, None];
+        let (mut snv, mut indel) = (false, false);
+        for (h, c) in calls.iter().enumerate() {
+            let Some(a) = c.filter(|&a| a > 0) else { continue };
+            let alt = alts.get(a - 1).ok_or(format!("{path}: GT allele out of range at {}:{pos}", f[0]))?;
+            if alt.starts_with('<') || alt == "*" || alt.contains('[') || alt.contains(']') {
+                continue;
+            }
+            let k = *idx.entry(a).or_insert_with(|| {
+                let t = trim(pos0, r.as_bytes(), alt.as_bytes());
+                let (rl, al) = (t.end - t.start, t.seq.len() as i64);
+                if rl == 1 && al == 1 {
+                    snv = true;
+                } else if rl != al {
+                    indel = true;
+                }
+                alleles.push(t);
+                alleles.len() - 1
+            });
+            haps[h] = Some(k);
+        }
+        if haps.iter().all(Option::is_none) {
+            continue;
+        }
+        let text = format!("{}\t{}\t{}\t{}\t{}", f[0], pos, f[3], f[4], gt);
+        out.push(Record { chrom: f[0].to_string(), span: (pos0, pos0 + r.len() as i64), haps, alleles, snv, indel, text });
+    }
+    Ok(out)
+}
+
+fn in_regions(r: &Record, reg: &[Region]) -> bool {
+    // a record counts when the reference bases it changes overlap a region (without the VCF
+    // padding base, as vcfeval: a deletion whose padding base is the last base of the region lies
+    // outside); a pure insertion counts by its padding base
+    let s0 = r.alleles.iter().map(|a| a.start).min().unwrap_or(r.span.0);
+    let e0 = r.alleles.iter().map(|a| a.end).max().unwrap_or(r.span.1);
+    let (s, e) = if e0 > s0 { (s0, e0) } else { (r.span.0, r.span.0 + 1) };
+    reg.iter().any(|(c, rs, re)| *c == r.chrom && s < *re && *rs < e)
+}
+
+// ---------------------------------------------------------------- matching
+
+/// The two haplotype sequences of `recs` over the window [ws, we) for every phasing,
+/// or nothing when alleles collide on one haplotype.
+fn haplotype_pairs(recs: &[&Record], refseq: &[u8], ws: i64) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let hets: Vec<usize> = (0..recs.len()).filter(|&i| recs[i].haps[0] != recs[i].haps[1]).collect();
+    // the first het's phase is fixed, the pair is unordered
+    let combos = if hets.is_empty() { 1 } else { 1usize << (hets.len() - 1) };
+    let mut out = Vec::with_capacity(combos);
+    'phase: for m in 0..combos {
+        let mut per_hap: [Vec<&Allele>; 2] = [Vec::new(), Vec::new()];
+        for (i, r) in recs.iter().enumerate() {
+            let flip = hets.iter().position(|&h| h == i).map(|k| k > 0 && (m >> (k - 1)) & 1 == 1).unwrap_or(false);
+            for h in 0..2 {
+                let src = if flip { 1 - h } else { h };
+                if let Some(a) = r.haps[src] {
+                    per_hap[h].push(&r.alleles[a]);
+                }
+            }
+        }
+        let mut seqs: [Vec<u8>; 2] = [Vec::new(), Vec::new()];
+        for h in 0..2 {
+            per_hap[h].sort_by_key(|a| (a.start, a.end));
+            let mut cur = ws;
+            let mut last_ins = i64::MIN;
+            for a in &per_hap[h] {
+                if a.start < cur || (a.start == a.end && a.start == last_ins) {
+                    continue 'phase;
+                }
+                seqs[h].extend_from_slice(&refseq[(cur - ws) as usize..(a.start - ws) as usize]);
+                seqs[h].extend_from_slice(&a.seq);
+                if a.start == a.end {
+                    last_ins = a.start;
+                }
+                cur = a.end;
+            }
+            seqs[h].extend_from_slice(&refseq[(cur - ws) as usize..]);
+        }
+        let [a, b] = seqs;
+        out.push(if a <= b { (a, b) } else { (b, a) });
+    }
+    out
+}
+
+/// For each subset (bit mask) of `recs`, the haplotype pairs it can produce: key -> the largest
+/// subset that contains no smaller subset with the same key. Records that cancel each other (a truth
+/// deletion plus the same insertion) therefore add nothing, while two different ways to reach the
+/// same haplotypes (e.g. one insertion against a substitution plus an insertion in a TG repeat)
+/// keep the larger one, as vcfeval does.
+fn subset_keys(recs: &[&Record], refseq: &[u8], ws: i64) -> HashMap<(Vec<u8>, Vec<u8>), u32> {
+    let mut all: HashMap<(Vec<u8>, Vec<u8>), Vec<u32>> = HashMap::new();
+    for m in 0u32..(1u32 << recs.len()) {
+        let sub: Vec<&Record> = (0..recs.len()).filter(|i| m >> i & 1 == 1).map(|i| recs[i]).collect();
+        for key in haplotype_pairs(&sub, refseq, ws) {
+            let v = all.entry(key).or_default();
+            if !v.contains(&m) {
+                v.push(m);
+            }
+        }
+    }
+    all.into_iter()
+        .map(|(k, masks)| {
+            let best = masks
+                .iter()
+                .copied()
+                .filter(|&m| !masks.iter().any(|&o| o != m && o & m == o))
+                .max_by_key(|m| (m.count_ones(), u32::MAX - m))
+                .unwrap();
+            (k, best)
+        })
+        .collect()
+}
+
+fn exact_key(r: &Record) -> (i64, i64, Vec<u8>, Vec<u8>) {
+    let s = |h: usize| r.haps[h].map(|a| {
+        let x = &r.alleles[a];
+        let mut v = format!("{}:{}:", x.start, x.end).into_bytes();
+        v.extend_from_slice(&x.seq);
+        v
+    }).unwrap_or_default();
+    let (a, b) = (s(0), s(1));
+    let (a, b) = if a <= b { (a, b) } else { (b, a) };
+    (r.span.0, r.span.1, a, b)
+}
+
+/// Marks matched truth and call records (true = TP) group by group.
+/// Also returns the group number of every record.
+fn match_records(truth: &[Record], calls: &[Record], fa: &mut Fasta) -> Result<Matches, String> {
+    let mut tm = vec![false; truth.len()];
+    let mut cm = vec![false; calls.len()];
+    let mut tg = vec![0usize; truth.len()];
+    let mut cg = vec![0usize; calls.len()];
+    let mut all: Vec<(String, i64, i64, bool, usize)> = Vec::new();
+    for (i, r) in truth.iter().enumerate() {
+        all.push((r.chrom.clone(), r.span.0, r.span.1, true, i));
+    }
+    for (i, r) in calls.iter().enumerate() {
+        all.push((r.chrom.clone(), r.span.0, r.span.1, false, i));
+    }
+    all.sort_by(|a, b| (&a.0, a.1, a.2).cmp(&(&b.0, b.1, b.2)));
+    let mut i = 0;
+    while i < all.len() {
+        let mut j = i + 1;
+        let mut end = all[i].2;
+        while j < all.len() && all[j].0 == all[i].0 && all[j].1 <= end + CLUSTER_GAP {
+            end = end.max(all[j].2);
+            j += 1;
+        }
+        let group = &all[i..j];
+        for g in group {
+            if g.3 { tg[g.4] = i } else { cg[g.4] = i }
+        }
+        let ti: Vec<usize> = group.iter().filter(|g| g.3).map(|g| g.4).collect();
+        let ci: Vec<usize> = group.iter().filter(|g| !g.3).map(|g| g.4).collect();
+        if !ti.is_empty() && !ci.is_empty() {
+            if ti.len() <= MAX_EXHAUSTIVE && ci.len() <= MAX_EXHAUSTIVE {
+                let ws = group.iter().map(|g| g.1).min().unwrap() - 1;
+                let we = end + 1;
+                let refseq = fa.fetch(&all[i].0, ws, we)?;
+                if refseq.len() as i64 != we - ws {
+                    return Err(format!("reference too short at {}:{ws}", all[i].0));
+                }
+                let tr: Vec<&Record> = ti.iter().map(|&k| &truth[k]).collect();
+                let cr: Vec<&Record> = ci.iter().map(|&k| &calls[k]).collect();
+                let tk = subset_keys(&tr, &refseq, ws);
+                let ck = subset_keys(&cr, &refseq, ws);
+                // largest joint match; ties prefer more calls matched (as vcfeval: a truth deletion plus an
+                // insertion that cancel it is matched by the call deletion, the insertion stays FN)
+                let mut best: Option<(u32, u32)> = None;
+                // records that together give back the reference (HPRC truth writes some repeat
+                // differences as a deletion plus an insertion that cancel) match nothing
+                let plain = (refseq.clone(), refseq.clone());
+                for (k, &tmask) in &tk {
+                    if *k == plain {
+                        continue;
+                    }
+                    if let Some(&cmask) = ck.get(k) {
+                        let score = (tmask.count_ones() + cmask.count_ones(), cmask.count_ones(), u32::MAX - tmask, u32::MAX - cmask);
+                        let cur = best.map(|(t, c)| (t.count_ones() + c.count_ones(), c.count_ones(), u32::MAX - t, u32::MAX - c));
+                        if cur.is_none_or(|c| score > c) {
+                            best = Some((tmask, cmask));
+                        }
+                    }
+                }
+                if let Some((tmask, cmask)) = best {
+                    for (b, &k) in ti.iter().enumerate() {
+                        tm[k] = tmask >> b & 1 == 1;
+                    }
+                    for (b, &k) in ci.iter().enumerate() {
+                        cm[k] = cmask >> b & 1 == 1;
+                    }
+                }
+            } else {
+                let keys: Vec<_> = ti.iter().map(|&k| exact_key(&truth[k])).collect();
+                for &k in &ci {
+                    if let Some(p) = keys.iter().position(|x| *x == exact_key(&calls[k])) {
+                        tm[ti[p]] = true;
+                        cm[k] = true;
+                    }
+                }
+            }
+        }
+        i = j;
+    }
+    Ok(Matches { tm, cm, tg, cg })
+}
+
+struct Matches {
+    tm: Vec<bool>,
+    cm: Vec<bool>,
+    tg: Vec<usize>,
+    cg: Vec<usize>,
+}
+
+// ---------------------------------------------------------------- compare
+
+fn wilson(k: u64, n: u64) -> Option<(f64, f64)> {
+    if n == 0 {
+        return None;
+    }
+    let (k, n, z) = (k as f64, n as f64, 1.96f64);
+    let p = k / n;
+    let d = 1.0 + z * z / n;
+    let c = (p + z * z / (2.0 * n)) / d;
+    let h = z * (p * (1.0 - p) / n + z * z / (4.0 * n * n)).sqrt() / d;
+    Some((round4(c - h), round4(c + h)))
+}
+
+fn round4(x: f64) -> f64 {
+    (x * 10000.0).round() / 10000.0
+}
+
+fn num(x: Option<f64>) -> String {
+    match x {
+        None => String::new(),
+        Some(v) if v == v.trunc() => format!("{v:.1}"),
+        Some(v) => format!("{v}"),
+    }
+}
+
+struct Row {
+    region: String,
+    kind: &'static str,
+    bases: i64,
+    tp: u64,
+    tp_call: u64,
+    fp: u64,
+    fn_: u64,
+}
+
+/// Counts inside `reg`. Matching ran on all records near the genes (like vcfeval's
+/// --evaluation-regions, which allows matches across the region border). A truth record counts
+/// when it lies in the region. A call counts when it lies there, or when it is matched in a group
+/// whose matched truth lies there (vcfeval reports such calls as TP).
+fn evaluate(label: &str, reg: &[Region], truth: &[Record], calls: &[Record], mt: &Matches) -> Vec<Row> {
+    let mut hit = std::collections::HashSet::new();
+    for (i, r) in truth.iter().enumerate() {
+        if mt.tm[i] && in_regions(r, reg) {
+            hit.insert(mt.tg[i]);
+        }
+    }
+    let keep = |r: &Record, matched: bool, g: usize| in_regions(r, reg) || (matched && hit.contains(&g));
+    let ti: Vec<usize> = (0..truth.len()).filter(|&i| in_regions(&truth[i], reg)).collect();
+    let ci: Vec<usize> = (0..calls.len()).filter(|&i| keep(&calls[i], mt.cm[i], mt.cg[i])).collect();
+    let mut rows = Vec::new();
+    for (kind, pick) in [("SNV", 0), ("INDEL", 1)] {
+        let is = |r: &Record| if pick == 0 { r.snv } else { r.indel };
+        let cnt = |idx: &[usize], v: &[Record], m: &[bool], want: bool| idx.iter().filter(|&&i| is(&v[i]) && m[i] == want).count() as u64;
+        rows.push(Row {
+            region: label.to_string(),
+            kind,
+            bases: bases(reg),
+            tp: cnt(&ti, truth, &mt.tm, true),
+            fn_: cnt(&ti, truth, &mt.tm, false),
+            tp_call: cnt(&ci, calls, &mt.cm, true),
+            fp: cnt(&ci, calls, &mt.cm, false),
+        });
+    }
+    rows
+}
+
+fn compare_cmd(args: &[String]) -> Result<(), String> {
+    let (m, _) = opts(args)?;
+    let sample = need(&m, "sample")?;
+    let outdir = PathBuf::from(need(&m, "outdir")?);
+    std::fs::create_dir_all(&outdir).map_err(|e| e.to_string())?;
+    let conf = read_bed(need(&m, "truth-bed")?, None)?;
+    let genes = read_bed(need(&m, "regions")?, Some(&["BRCA1", "BRCA2"]))?;
+    let exons: Vec<Region> = read_bed(need(&m, "exons")?, Some(&["BRCA1", "BRCA2"]))?
+        .into_iter()
+        .map(|(c, s, e)| (c, (s - 20).max(0), e + 20))
+        .collect();
+    let chroms: Vec<String> = merge(genes.clone()).into_iter().map(|r| r.0).collect();
+    // matching sees every record within 2 kb of the genes, inside and outside the confident regions
+    let near: Vec<Region> = genes.iter().map(|(c, s, e)| (c.clone(), s - 2000, e + 2000)).collect();
+    let truth: Vec<Record> = read_vcf(need(&m, "truth")?, &chroms, true)?.into_iter().filter(|r| in_regions(r, &near)).collect();
+    let calls: Vec<Record> = read_vcf(need(&m, "calls")?, &chroms, true)?.into_iter().filter(|r| in_regions(r, &near)).collect();
+    let mut fa = Fasta::open(need(&m, "reference")?)?;
+    let mt = match_records(&truth, &calls, &mut fa)?;
+    let gene_reg = intersect(&conf, &genes);
+    let mut sets = vec![("gene_loci", gene_reg.clone()), ("exons_pm20", intersect(&conf, &exons))];
+    if let Some(t) = m.get("targets") {
+        let targets = intersect(&merge(read_bed(t, None)?), &genes);
+        sets.push(("targets", intersect(&conf, &targets)));
+    }
+    let mut rows = Vec::new();
+    for (label, reg) in &sets {
+        rows.extend(evaluate(label, reg, &truth, &calls, &mt));
+    }
+    // every record with its verdict, so each count can be traced to the variants behind it
+    let mut rec = String::from("set\tchrom\tpos\tref\talt\tgt\tmatched\tgroup\tgene_loci\texons_pm20\n");
+    for (set, v, mm, gg) in [("truth", &truth, &mt.tm, &mt.tg), ("call", &calls, &mt.cm, &mt.cg)] {
+        for (i, r) in v.iter().enumerate() {
+            let inr = |k: usize| if in_regions(r, &sets[k].1) { "1" } else { "0" };
+            rec += &format!("{set}\t{}\t{}\t{}\t{}\t{}\n", r.text, if mm[i] { "yes" } else { "no" }, gg[i], inr(0), inr(1));
+        }
+    }
+    std::fs::write(outdir.join("records.tsv"), rec).map_err(|e| e.to_string())?;
+    let keys = ["sample", "region", "type", "evaluatedBases", "truthTotal", "TP", "FP", "FN", "recall", "precision", "F1"];
+    let mut tsv = keys.join("\t") + "\n";
+    let mut results = Vec::new();
+    for r in &rows {
+        let recall = (r.tp + r.fn_ > 0).then(|| r.tp as f64 / (r.tp + r.fn_) as f64);
+        let precision = (r.tp_call + r.fp > 0).then(|| r.tp_call as f64 / (r.tp_call + r.fp) as f64);
+        let f1 = match (precision, recall) {
+            (Some(p), Some(rc)) if p > 0.0 && rc > 0.0 => Some(2.0 * p * rc / (p + rc)),
+            _ => None,
+        };
+        let line = [
+            sample.to_string(),
+            r.region.clone(),
+            r.kind.to_string(),
+            r.bases.to_string(),
+            (r.tp + r.fn_).to_string(),
+            r.tp.to_string(),
+            r.fp.to_string(),
+            r.fn_.to_string(),
+            num(recall.map(round4)),
+            num(precision.map(round4)),
+            num(f1.map(round4)),
+        ]
+        .join("\t");
+        let _ = writeln!(std::io::stdout(), "{line}");
+        tsv += &line;
+        tsv.push('\n');
+        results.push(serde_json::json!({
+            "sample": sample, "region": r.region, "type": r.kind, "evaluatedBases": r.bases,
+            "truthTotal": r.tp + r.fn_, "TP": r.tp, "TPcall": r.tp_call, "FP": r.fp, "FN": r.fn_,
+            "recall": recall.map(round4), "recall95CI": wilson(r.tp, r.tp + r.fn_),
+            "precision": precision.map(round4), "precision95CI": wilson(r.tp_call, r.tp_call + r.fp),
+            "F1": f1.map(round4),
+        }));
+    }
+    let summary = serde_json::json!({
+        "tool": "brca12-validate", "version": env!("CARGO_PKG_VERSION"), "sample": sample,
+        "geneBases": bases(&merge(genes)), "geneBasesInGiabConfident": bases(&gene_reg),
+        "results": results,
+    });
+    std::fs::write(outdir.join("summary.tsv"), tsv).map_err(|e| e.to_string())?;
+    std::fs::write(outdir.join("summary.json"), serde_json::to_string_pretty(&summary).unwrap() + "\n").map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------- collect
+
+/// Exons whose copy-number call (rounded) is not the expected two copies (the GIAB/HPRC genomes carry
+/// no BRCA1/BRCA2 exon deletion or duplication), counted from PREFIX.exons.tsv.
+fn exon_errors(path: &Path) -> Result<Option<u64>, String> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut lines = text.lines().filter(|l| !l.starts_with('#'));
+    let head: Vec<&str> = lines.next().unwrap_or("").split('\t').collect();
+    let col = head.iter().position(|h| *h == "cnv_copy_number").ok_or(format!("{}: no cnv_copy_number column", path.display()))?;
+    let mut called = 0;
+    let n = lines
+        .filter(|l| !l.trim().is_empty())
+        .filter(|l| {
+            let v = l.split('\t').nth(col).unwrap_or("-");
+            match v.parse::<f64>() {
+                Ok(cn) => {
+                    called += 1;
+                    cn.round() != 2.0
+                }
+                Err(_) => false, // "-": no copy-number call (no panel or GC gate)
+            }
+        })
+        .count();
+    if called == 0 {
+        return Ok(None);
+    }
+    Ok(Some(n as u64))
+}
+
+fn collect_cmd(args: &[String]) -> Result<(), String> {
+    let (m, rest) = opts(args)?;
+    let out = need(&m, "out")?;
+    let region = m.get("region").map(String::as_str).unwrap_or("gene_loci");
+    let mut times = HashMap::new();
+    if let Some(t) = m.get("runtimes") {
+        let text = std::fs::read_to_string(t).map_err(|e| format!("{t}: {e}"))?;
+        for l in text.lines().skip(1) {
+            let f: Vec<&str> = l.split('\t').collect();
+            if f.len() >= 2 {
+                times.insert(f[0].to_string(), f[1].to_string());
+            }
+        }
+    }
+    let mut table = String::from("# written by brca12-validate collect; region ");
+    table += region;
+    table += "\nsample\tsnv_tp\tsnv_fn\tsnv_fp\tindel_tp\tindel_fn\tindel_fp\texon_errors\truntime_s\n";
+    let mut total = [0u64; 7];
+    let mut have_exons = true;
+    for item in &rest {
+        let (sample, dir) = item.split_once('=').ok_or(format!("expected SAMPLE=DIR, got {item}"))?;
+        let dir = Path::new(dir);
+        let js = dir.join("benchmark").join("summary.json");
+        let text = std::fs::read_to_string(&js).map_err(|e| format!("{}: {e}", js.display()))?;
+        let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", js.display()))?;
+        let mut c = [0u64; 6];
+        for r in v["results"].as_array().ok_or("summary.json without results")? {
+            if r["region"] != region {
+                continue;
+            }
+            let o = if r["type"] == "SNV" { 0 } else { 3 };
+            let g = |k: &str| r[k].as_u64().unwrap_or(0);
+            c[o] = g("TP");
+            c[o + 1] = g("FN");
+            c[o + 2] = g("FP");
+        }
+        let ex = exon_errors(&dir.join(format!("{sample}.exons.tsv")))?;
+        have_exons &= ex.is_some();
+        for k in 0..6 {
+            total[k] += c[k];
+        }
+        total[6] += ex.unwrap_or(0);
+        let cells: Vec<String> = c.iter().map(u64::to_string).collect();
+        table += &format!(
+            "{sample}\t{}\t{}\t{}\n",
+            cells.join("\t"),
+            ex.map(|x| x.to_string()).unwrap_or_default(),
+            times.get(sample).cloned().unwrap_or_default()
+        );
+    }
+    let cells: Vec<String> = total[..6].iter().map(u64::to_string).collect();
+    table += &format!("all\t{}\t{}\t\n", cells.join("\t"), if have_exons { total[6].to_string() } else { String::new() });
+    let mut f = File::create(out).map_err(|e| format!("{out}: {e}"))?;
+    f.write_all(table.as_bytes()).map_err(|e| e.to_string())?;
+    let _ = std::io::stdout().write_all(table.as_bytes());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// chr1 of 120 bp: ACGT filler, a T homopolymer at 40..60 and an ATA repeat at 80..95 (0-based)
+    fn reference() -> (PathBuf, Fasta) {
+        let mut seq = String::new();
+        for i in 0..40 {
+            seq.push(['A', 'C', 'G', 'G'][i % 4]);
+        }
+        seq += &"T".repeat(20);
+        seq += "GCGCCGCGCCGCGCCGCGCC";
+        seq += "ATAATAATAATAATA";
+        while seq.len() < 120 {
+            seq.push('C');
+        }
+        let dir = std::env::temp_dir().join(format!("brca12-validate-{}-{:?}", std::process::id(), std::thread::current().id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fa = dir.join("ref.fa");
+        std::fs::write(&fa, format!(">chr1\n{seq}\n")).unwrap();
+        std::fs::write(dir.join("ref.fa.fai"), format!("chr1\t{}\t6\t{}\t{}\n", seq.len(), seq.len(), seq.len() + 1)).unwrap();
+        let f = Fasta::open(fa.to_str().unwrap()).unwrap();
+        (dir, f)
+    }
+
+    fn vcf(dir: &Path, name: &str, rows: &[&str]) -> Vec<Record> {
+        let p = dir.join(name);
+        let mut t = String::from("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n");
+        for r in rows {
+            let f: Vec<&str> = r.split(' ').collect();
+            t += &format!("chr1\t{}\t.\t{}\t{}\t50\t{}\t.\tGT\t{}\n", f[0], f[1], f[2], f.get(4).unwrap_or(&"PASS"), f[3]);
+        }
+        std::fs::write(&p, t).unwrap();
+        read_vcf(p.to_str().unwrap(), &["chr1".to_string()], true).unwrap()
+    }
+
+    /// (truth matched, calls matched)
+    fn run(truth: &[&str], calls: &[&str]) -> (Vec<bool>, Vec<bool>) {
+        let (dir, mut fa) = reference();
+        let t = vcf(&dir, "t.vcf", truth);
+        let c = vcf(&dir, "c.vcf", calls);
+        let m = match_records(&t, &c, &mut fa).unwrap();
+        (m.tm, m.cm)
+    }
+
+    #[test]
+    fn same_snv_matches() {
+        assert_eq!(run(&["2 C T 0/1"], &["2 C T 0|1"]), (vec![true], vec![true]));
+    }
+
+    #[test]
+    fn genotype_must_agree() {
+        assert_eq!(run(&["2 C T 0/1"], &["2 C T 1/1"]), (vec![false], vec![false]));
+    }
+
+    #[test]
+    fn filtered_call_is_ignored() {
+        assert_eq!(run(&["2 C T 0/1"], &["2 C T 0/1 lowq"]), (vec![false], vec![]));
+    }
+
+    /// one T deleted, written at the start or at the end of the homopolymer
+    #[test]
+    fn shifted_deletion_matches() {
+        assert_eq!(run(&["40 GT G 0/1"], &["58 TT T 0/1"]), (vec![true], vec![true]));
+    }
+
+    /// HPRC writes a two-allele deletion as two overlapping records on different haplotypes
+    #[test]
+    fn overlapping_truth_records_match_one_multiallelic_call() {
+        assert_eq!(run(&["55 TTT T 1|0", "56 TT T 0|1"], &["40 GTT G,GT 1/2"]), (vec![true, true], vec![true]));
+    }
+
+    /// a deletion plus the same insertion on one haplotype is the reference: it matches nothing
+    #[test]
+    fn cancelling_truth_pair_matches_nothing() {
+        let (t, c) = run(&["10 G A 0|1", "84 ATAA A 0|1", "87 A AATA 0|1"], &["10 G A 0/1"]);
+        assert_eq!(c, vec![true]);
+        assert_eq!(t, vec![true, false, false]);
+    }
+
+    #[test]
+    fn different_indel_is_fp_and_fn() {
+        assert_eq!(run(&["40 GT G 0/1"], &["40 GTT G 0/1"]), (vec![false], vec![false]));
+    }
+
+    #[test]
+    fn wilson_interval() {
+        assert_eq!(wilson(10, 10), Some((0.7225, 1.0)));
+        assert_eq!(wilson(0, 0), None);
+    }
+}

@@ -35,6 +35,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("exon-cnv", include_str!("../docs/manual/exon-cnv.md")),
     ("sv", include_str!("../docs/manual/sv.md")),
     ("pileup", include_str!("../docs/manual/pileup.md")),
+    ("validate", include_str!("../docs/manual/validate.md")),
 ];
 
 struct Run {
