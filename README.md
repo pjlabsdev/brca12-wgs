@@ -12,6 +12,15 @@ with uncertain regions flagged.
 > are automated hints on individual criteria, never a classification. An unremarkable result does
 > not rule out a hereditary BRCA1/BRCA2 predisposition.
 
+Latest release: 1.1.0 (22 November 2026), with start packages for macOS, Linux and Windows. This
+page describes the pipeline as it is on `main` (1.1.1, not released yet); what changed since the
+release is in [CHANGELOG.md](CHANGELOG.md). Software report:
+[PDF](docs/paper/brca12-wgs-application-note.pdf),
+[HTML](docs/paper/brca12-wgs-application-note.html). Research page with the report as full text
+(German and English): [pjlabs.dev/forschung/brca12-wgs](https://pjlabs.dev/forschung/brca12-wgs).
+The next version, one Rust program without external tools, is being built on `main` as well; see
+[brca12-wgs 2.0](#brca12-wgs-20-in-development) below.
+
 ## Comparison with BRCA-analyzer
 
 [BRCA-analyzer](https://github.com/aakechin/BRCA-analyzer) (Kechin et al. 2018, last commit February
@@ -49,10 +58,39 @@ validation (last row).
 The last row cannot be matched with open data: it would need sequencing of characterised reference
 DNA (e.g. Coriell) or access to a clinical cohort.
 
+## brca12-wgs 2.0 (in development)
+
+`src/` holds the next version: one Rust program that does the whole analysis itself, from BAM, CRAM
+or paired whole-genome FASTQ to the result page, with its own aligner, caller, exon copy number,
+structural-variant module, HGVS names and annotation. It is not released, and the start packages
+still run the 1.1 pipeline. Output: [docs/output-2.md](docs/output-2.md) (schema
+`genome.brca12.v2`); measurements: [docs/validation-2.md](docs/validation-2.md) and the section
+"Unreleased" of [CHANGELOG.md](CHANGELOG.md).
+
+```bash
+cargo build --release
+./target/release/brca12-wgs sample.cram out/sample --reference GRCh38.fa
+./target/release/brca12-wgs R1.fastq.gz R2.fastq.gz out/sample --reference GRCh38.fa --threads 8
+```
+
+Small variants against the same data and truth as the 1.1 pipeline (GATK HaplotypeCaller), gene
+loci, found / false / missed:
+
+| | 2.0 SNVs | 1.1 SNVs | 2.0 indels | 1.1 indels |
+|---|---|---|---|---|
+| GIAB HG001, 30x | 269 / 1 / 0 | 269 / 1 / 0 | 49 / 0 / 0 | 48 / 1 / 1 |
+| 39 HPRC samples, assembly truth | 8048 / 110 / 47 | 8026 / 100 / 69 | 2520 / 388 / 792 | 2494 / 392 / 818 |
+
+In the coding exons ± 20 bp both versions find all 590 SNVs of the HPRC samples without a false
+call. Six known pathogenic carriers of the 1000 Genomes Project are found and named correctly. From
+whole-genome FASTQ (GIAB NovaSeq 30x, HG001 to HG007, whole GRCh38) the own aligner gives SNVs
+1334 found / 4 missed / 13 false, against 1333 / 5 / 44 with minimap2 in its place, at the same run
+time (HG001 557 s against 549 s).
+
 ## Quick start
 
 ```bash
-git clone https://github.com/<owner>/brca12-wgs && cd brca12-wgs
+git clone https://github.com/pjlabsdev/brca12-wgs && cd brca12-wgs
 
 # From FASTQ
 nextflow run main.nf -profile conda \
@@ -205,6 +243,7 @@ The HTML report shows two figures per gene: mean depth per exon with the 10x and
 (uncertain exons in orange) and the exon dosage relative to the chromosome median with the no-hint
 band 0.65 to 1.35, an MLPA-like view of possible exon losses or gains. Plain inline SVG, readable in
 print; dosage outliers are candidates, not CNV calls.
+
 ## Read QC notes on platform and duplicates
 
 The read QC recognises the sequencing platform from the read-name format and notes MGI/DNBSEQ
@@ -476,20 +515,20 @@ were found inside the gene loci, none in an exon; the 126 bp tandem-repeat inser
 ## Deutsch (Kurzfassung)
 
 BRCA1/BRCA2-Keimbahnauswertung aus WGS, nur GRCh38: BWA-MEM, samtools, GATK HaplotypeCaller,
-Manta, CNVkit, VEP mit ClinVar und mosdepth je Exon, Bericht als HTML/Markdown/JSON
+Delly (oder Manta), CNVkit, VEP mit ClinVar und mosdepth je Exon, Bericht als HTML/Markdown/Excel/JSON
 (Englisch und Deutsch, `--report_lang de` zeigt Deutsch zuerst). Nur für Forschung (RUO). Ergebnisse dürfen nicht ohne klinisch
 validierte Bestätigung medizinisch interpretiert werden.
 
 ## Citation
 
-Jungwirth P. brca12-wgs: BRCA1/BRCA2 germline analysis from whole-genome sequencing (GRCh38),
-version 1.1.1. Zenodo, 2026. https://doi.org/10.5281/zenodo.24173638
-(see also [CITATION.cff](CITATION.cff)).
+Jungwirth P. brca12-wgs: BRCA1/BRCA2 germline analysis from whole-genome sequencing (GRCh38).
+Zenodo, 2026. https://doi.org/10.5281/zenodo.24173638 (all versions; it always points to the newest
+release, at present 1.1.0; see also [CITATION.cff](CITATION.cff)).
 
 Author: Peter Jungwirth, PJ Labs, ORCID [0009-0001-3351-1179](https://orcid.org/0009-0001-3351-1179)
 
 ## Licence
 
 MIT, see [LICENSE](LICENSE). The pipeline calls third-party tools that keep their own licences
-(GATK BSD-3, Manta GPL-3, CNVkit Apache-2.0, VEP Apache-2.0, BWA GPL-3, samtools/bcftools MIT,
+(GATK BSD-3, Delly BSD-3, Manta GPL-3, CNVkit Apache-2.0, VEP Apache-2.0, BWA GPL-3, samtools/bcftools MIT,
 mosdepth MIT); they are installed separately and not redistributed here.
