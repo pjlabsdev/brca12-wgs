@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- brca12-wgs 2.0, transparency as in kir-wgs and hla-wgs: every analysis writes a run log
+  `PREFIX.log.jsonl` / `PREFIX.log.txt` (schema `genome.log.v1`) with the header (version, platform,
+  parameters, every `BRCA12_*` switch with its default, inputs with size and CRC-32), every step with
+  time and counts, and every automatic decision with its reason (uncertain exons, pathogenic and
+  candidate alleles, exon copy number and the GC gate, structural variants, the result per gene). The
+  decisions are also in `PREFIX.json` (`decisions`). `--trace chrom:pos` (or `BRCA12_TRACE`) logs the
+  genotype likelihoods of the variant sites there. Stable error codes BW-E001 to BW-E099 with what to
+  do; `brca12-wgs diag PREFIX` writes a diagnostic package without reads or results. Manual under
+  `docs/manual/` (one page per command, file and procedure; a test checks commands, switches and
+  links). The 2.0 start file checks for a newer 2.x release (`BRCA12_NO_UPDATE=1` turns it off);
+  `BRCA12_LANG` sets the language of the result page.
 - Result page: the accent colour is the gold of the software report (#a88600; text accent #8a6e00, in the dark scheme #d7af00) instead of terracotta, as in all PJ Labs tools. The result files are unchanged.
 - README: latest release and state of `main`, links to the software report and the research page, new section on brca12-wgs 2.0 (in development) with its measurements, clone address, Delly in the German summary and the licence list, citation with the DOI of all versions.
 - Author ORCID (0009-0001-3351-1179) in `CITATION.cff`, `.zenodo.json`, README, the citation line of the

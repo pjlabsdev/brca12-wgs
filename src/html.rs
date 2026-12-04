@@ -1,7 +1,7 @@
 //! `PREFIX.html`: the result as one self-contained, interactive page for reading and printing, in
 //! the form of the hla-wgs page (IBM Plex Mono embedded, German and English in one file with a
 //! switch, tabs for the result and the details). It is built from the same values as PREFIX.json.
-//! Default language from BRCA12_WGS_LANG, LC_ALL or LANG. Research use only.
+//! Default language from BRCA12_LANG (or BRCA12_WGS_LANG), LC_ALL or LANG. Research use only.
 use serde_json::Value;
 
 pub const SOURCE: &str = "https://github.com/pjlabsdev/brca12-wgs";
@@ -15,7 +15,7 @@ fn esc(s: &str) -> String {
 }
 
 fn german() -> bool {
-    let v = std::env::var("BRCA12_WGS_LANG").or_else(|_| std::env::var("LC_ALL")).or_else(|_| std::env::var("LANG")).unwrap_or_default();
+    let v = std::env::var("BRCA12_LANG").or_else(|_| std::env::var("BRCA12_WGS_LANG")).or_else(|_| std::env::var("LC_ALL")).or_else(|_| std::env::var("LANG")).unwrap_or_default();
     v.to_ascii_lowercase().starts_with("de")
 }
 

@@ -132,6 +132,78 @@ if [ -z "$BIN" ]; then
   finish 1
 fi
 
+# ── update: on every start ask GitHub for the latest release (5 s at most) and offer it (as kir-wgs) ──
+# BRCA12_NO_UPDATE=1 skips the check; BRCA12_UPDATE_URL replaces the address of the release
+# information (tests). Only a release of this program line (2.x or later) counts: the 1.x releases
+# are the Nextflow pipeline. The reference and the results stay untouched.
+REPO="pjlabsdev/brca12-wgs"
+http() {  # http URL OUT [SECONDS] [HEADER]
+  local url="$1" out="$2" t="${3:-}" h="${4:-}"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL ${t:+--max-time "$t"} ${h:+-H "$h"} -o "$out" "$url"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q ${t:+-T "$t" -t 1} ${h:+--header="$h"} -O "$out" "$url" || { [ "$out" != - ] && rm -f "$out"; return 1; }
+  else
+    return 1
+  fi
+}
+have_http() { command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1; }
+asset_name() {
+  case "$(uname -s)" in
+    Darwin) echo "brca12-wgs-2-macos.zip" ;;
+    Linux) case "$(uname -m)" in x86_64|amd64) echo "brca12-wgs-2-linux-x86_64.zip" ;; *) echo "" ;; esac ;;
+    *) echo "" ;;
+  esac
+}
+vernum() { printf '%s' "$1" | sed -E 's/^v//; s/[-+].*//' | awk -F. '{ printf "%d%04d%04d", $1, $2, $3 }'; }
+# newer LATEST CURRENT: a release is newer than a development build of the same number (2.0.0-dev)
+newer() {
+  local a b; a="$(vernum "$1")"; b="$(vernum "$2")"
+  [ "$a" -gt "$b" ] && return 0
+  [ "$a" = "$b" ] && [ "$2" != "${2%%-*}" ] && [ "$1" = "${1%%-*}" ] && return 0
+  return 1
+}
+check_update() {
+  [ "${BRCA12_NO_UPDATE:-0}" = 1 ] && return 0
+  have_http || return 0
+  local cur latest asset tmp dir
+  cur="$("$BIN" --version 2>/dev/null | awk '{ print $2 }')"
+  latest="$(http "${BRCA12_UPDATE_URL:-https://api.github.com/repos/$REPO/releases/latest}" - 5 'Accept: application/vnd.github+json' 2>/dev/null | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)"
+  latest="${latest#v}"
+  if [ -z "$latest" ] || [ -z "$cur" ] || ! newer "$latest" "$cur"; then return 0; fi
+  asset="$(asset_name)"
+  printf '\n'
+  row 2 "$(tr_ "Neue Version verfügbar" "New version available")" "$cur → $latest" "$ACC"
+  if [ -z "$asset" ]; then
+    printf '  %s%s%s\n' "$MUT" "https://github.com/$REPO/releases/latest" "$RST"
+    return 0
+  fi
+  ask "Jetzt aktualisieren? [j/N]" "Update now? [y/N]"
+  local yn; IFS= read -r yn || return 0
+  case "$yn" in [jJyY]*) ;; *) return 0 ;; esac
+  tmp="$(mktemp -d -t brca12-wgs-update.XXXXXX)"
+  printf '\n'
+  download "https://github.com/$REPO/releases/download/v$latest/$asset" "$tmp/$asset" || { result fail "Download" "$asset" "$(secs "$T0")"; rm -rf "$tmp"; return 0; }
+  result ok "Download" "$asset" "$(secs "$T0")"
+  T0=$(now)
+  if ! { command -v unzip >/dev/null 2>&1 && unzip -o -q "$tmp/$asset" -d "$tmp/x"; }; then result fail "$(tr_ "Entpacken" "Unpacking")" "" "$(secs "$T0")"; rm -rf "$tmp"; return 0; fi
+  dir="$(find "$tmp/x" -maxdepth 2 -type f \( -name brca12-wgs -o -name brca12-wgs.exe \) | head -1)"
+  [ -n "$dir" ] || { result fail "$(tr_ "Entpacken" "Unpacking")" "$(tr_ "Programm fehlt im Paket" "program missing in the package")" ""; rm -rf "$tmp"; return 0; }
+  dir="$(dirname "$dir")"
+  # everything of the package replaces its copy here; other files stay. bash reads this running file
+  # piece by piece, so it is moved aside first and the new copy gets a fresh file
+  mv -f "$HERE/$(basename "$0")" "$tmp/running.command" 2>/dev/null
+  (cd "$dir" && tar cf - .) | (cd "$HERE" && tar xf -) || { result fail "Update" "$(tr_ "Dateien nicht ersetzbar" "files could not be replaced")" ""; rm -rf "$tmp"; return 0; }
+  chmod +x "$HERE/brca12-wgs" "$HERE"/*.command "$HERE"/*.sh 2>/dev/null
+  command -v xattr >/dev/null 2>&1 && xattr -dr com.apple.quarantine "$HERE" 2>/dev/null
+  rm -rf "$tmp"
+  result ok "Update" "$latest" "$(secs "$T0")"
+  printf '  %s%s%s\n' "$MUT" "$(tr_ "Startet neu …" "Restarting …")" "$RST"
+  sleep 1
+  BRCA12_NO_UPDATE=1 exec bash "$0" "$@"
+}
+check_update "$@"
+
 # ── reference: BRCA12_WGS_REF, else the one remembered from the last start, else asked once ──
 REF="${BRCA12_WGS_REF:-$(cat "$CONF/reference" 2>/dev/null)}"
 if [ -z "$REF" ] || [ ! -f "$REF" ] || [ ! -f "$REF.fai" ]; then
