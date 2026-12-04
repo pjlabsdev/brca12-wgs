@@ -1,0 +1,103 @@
+name: Release packages
+# brca12-wgs 2.x: builds the program for macOS, Linux and Windows when a release is published and
+# attaches one ZIP per system to it (1.x tags get their start packages from release-zips.yml). The
+# names carry no version, so
+# https://github.com/pjlabsdev/brca12-wgs/releases/latest/download/<name> always gives the newest one.
+# No reference data are packed: GRCh38 comes from the user.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the packages to (e.g. v2.0.0)"
+        required: true
+permissions:
+  contents: write
+jobs:
+  package:
+    if: ${{ !startsWith(github.event.release.tag_name || inputs.tag, 'v1.') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            zip: brca12-wgs-2-macos.zip
+          - os: ubuntu-22.04
+            zip: brca12-wgs-2-linux-x86_64.zip
+          - os: windows-latest
+            zip: brca12-wgs-2-windows-x86_64.zip
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Check that the tag matches Cargo.toml, CITATION.cff and .zenodo.json
+        shell: bash
+        run: |
+          v="${TAG#v}"
+          grep -q "^version = \"$v\"" Cargo.toml || { echo "Cargo.toml version differs from $TAG"; exit 1; }
+          grep -q "^version: $v$" CITATION.cff || { echo "CITATION.cff version differs from $TAG"; exit 1; }
+          grep -q "\"version\": \"$v\"" .zenodo.json || { echo ".zenodo.json version differs from $TAG"; exit 1; }
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - name: Build (macOS, universal arm64 + x86_64)
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          mkdir -p pkg/brca12-wgs
+          lipo -create -output pkg/brca12-wgs/brca12-wgs target/aarch64-apple-darwin/release/brca12-wgs target/x86_64-apple-darwin/release/brca12-wgs
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --release --locked
+          mkdir -p pkg/brca12-wgs
+          cp target/release/brca12-wgs pkg/brca12-wgs/
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo build --release --locked
+          mkdir -p pkg/brca12-wgs
+          cp target/release/brca12-wgs.exe pkg/brca12-wgs/
+      - name: Start file
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = Windows ]; then
+            # the .bat calls %~dp0brca12-wgs-start.ps1, so both keep the package name
+            cp start/brca12-wgs-2-start.bat pkg/brca12-wgs/brca12-wgs-start.bat
+            cp start/brca12-wgs-2-start.ps1 pkg/brca12-wgs/brca12-wgs-start.ps1
+          else
+            cp start/brca12-wgs-2-start.command pkg/brca12-wgs/brca12-wgs-start.command
+          fi
+      - name: Check the program
+        shell: bash
+        run: |
+          ls pkg/brca12-wgs
+          if [ -f pkg/brca12-wgs/brca12-wgs.exe ]; then pkg/brca12-wgs/brca12-wgs.exe --version; else pkg/brca12-wgs/brca12-wgs --version; fi
+      - name: Add documents
+        shell: bash
+        run: |
+          cp LICENSE CHANGELOG.md CITATION.cff pkg/brca12-wgs/
+          if [ -f start/README-2.txt ]; then cp start/README-2.txt pkg/brca12-wgs/README.txt; else cp start/README.txt pkg/brca12-wgs/README.txt; fi
+          chmod +x pkg/brca12-wgs/brca12-wgs pkg/brca12-wgs/*.command 2>/dev/null || true
+      - name: ZIP (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: |
+          cd pkg && zip -r -X "../${{ matrix.zip }}" brca12-wgs
+          tar czf "../$(basename "${{ matrix.zip }}" .zip).tar.gz" brca12-wgs
+      - name: ZIP (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path pkg/brca12-wgs -DestinationPath "${{ matrix.zip }}"
+      - name: Attach to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$TAG" "${{ matrix.zip }}" --clobber --repo "${{ github.repository }}"
+          if [ "${{ runner.os }}" != Windows ]; then gh release upload "$TAG" "$(basename "${{ matrix.zip }}" .zip).tar.gz" --clobber --repo "${{ github.repository }}"; fi

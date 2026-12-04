@@ -21,12 +21,19 @@ disk that disconnects briefly): it pauses, reopens the files and continues where
 ## OUTPREFIX.html
 
 One self-contained page (IBM Plex Mono embedded, no network), German and English in one file with
-a switch (default from `BRCA12_WGS_LANG`, `LC_ALL` or `LANG`), light and dark, printable. Tab
+a switch (default from `BRCA12_LANG` or `BRCA12_WGS_LANG`, `LC_ALL` or `LANG`), light and dark,
+printable. Language and tabs switch without JavaScript (radio fields and CSS), so the page also
+works in a preview without scripts. Tab
 "Result": report head (sample, report number, input, software, annotation sources, exon depth,
 quality), notices, the result of both genes, the overall statement per gene, the findings with
 their evidence, the cancer types (breast women and men, ovarian, prostate, testicular, pancreatic,
 stomach) with the association, the risk for carriers and its sources and what this result means,
-the exons, and how the statements come about. Tab "Details": all variants per gene, structural
+the exons, and how the statements come about; figures: a gene map per gene (exons in gene
+direction by status, findings, exon copy-number events and structural variants) and the depth per
+exon with the 20x line. Tab "Details": all variants per gene with the allele fraction of all PASS
+variants as a figure, the exon copy number per exon as log2 deviation (with the lines for one and
+three copies and the GC slope of the sample), the automatic decisions with reason and values (as
+in `decisions` of `OUTPREFIX.json` and the run log) and the parameters, structural
 signatures, read quality, gaps below 10x, sources. The cancer-type table comes from
 `assets/cancer_associations.json` (cohort studies with PubMed IDs).
 

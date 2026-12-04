@@ -80,7 +80,7 @@ pub fn table(path: &str, reference: Option<&str>, exons: &Bed, regions: &Bed, co
     let mut medians = serde_json::Map::new();
     let mut rows = vec![];
     for chrom in &chroms {
-        let len = contig_len(chrom).ok_or_else(|| io::Error::other(format!("{chrom} is not in the alignment header")))?;
+        let len = contig_len(chrom).ok_or_else(|| crate::errors::err("BW-E019", format!("{chrom} is not in the alignment header")))?;
         let median = median_positive(&window_means(path, reference, chrom, len, st.window, 20)?).map(|m| round(m, 3));
         medians.insert(chrom.clone(), json!(median));
         let mine: Vec<_> = exons.iter().filter(|b| &b.0 == chrom).collect();
