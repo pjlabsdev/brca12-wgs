@@ -23,7 +23,7 @@ usage:
   brca12-validate compare --sample S --calls CALLS.vcf[.gz] --truth TRUTH.vcf[.gz]
       --truth-bed CONFIDENT.bed --regions assets/brca12_regions.bed
       --exons assets/brca12_exons.bed --reference GRCh38.fa --outdir DIR
-      [--targets TARGETS.bed]
+      [--targets TARGETS.bed] [--hp-strata N]
   brca12-validate collect --out TABLE.tsv [--region gene_loci] [--runtimes TIMES.tsv]
       SAMPLE=DIR [SAMPLE=DIR ...]
       (DIR holds benchmark/summary.json and optionally SAMPLE.exons.tsv; TIMES.tsv has
@@ -138,6 +138,50 @@ fn intersect(a: &[Region], b: &[Region]) -> Vec<Region> {
         }
     }
     merge(out)
+}
+
+// a minus b
+fn subtract(a: &[Region], b: &[Region]) -> Vec<Region> {
+    let b = merge(b.to_vec());
+    let mut out = Vec::new();
+    for (c, s, e) in merge(a.to_vec()) {
+        let mut cur = s;
+        for (c2, s2, e2) in &b {
+            if *c2 != c || *e2 <= cur || *s2 >= e {
+                continue;
+            }
+            if *s2 > cur {
+                out.push((c.clone(), cur, *s2));
+            }
+            cur = cur.max(*e2);
+        }
+        if cur < e {
+            out.push((c, cur, e));
+        }
+    }
+    out
+}
+
+// runs of one base of at least `min` bp in the reference inside `reg`, one base wider on each
+// side (a left-aligned insertion into a run counts by its padding base just before the run)
+fn homopolymer_tracts(reg: &[Region], fa: &mut Fasta, min: i64) -> Result<Vec<Region>, String> {
+    let mut out = Vec::new();
+    for (c, s, e) in merge(reg.to_vec()) {
+        let (ws, we) = ((s - min).max(0), e + min);
+        let sq = fa.fetch(&c, ws, we)?;
+        let mut i = 0;
+        while i < sq.len() {
+            let mut j = i + 1;
+            while j < sq.len() && sq[j].to_ascii_uppercase() == sq[i].to_ascii_uppercase() {
+                j += 1;
+            }
+            if (j - i) as i64 >= min && sq[i].to_ascii_uppercase() != b'N' {
+                out.push((c.clone(), ws + i as i64 - 1, ws + j as i64 + 1));
+            }
+            i = j;
+        }
+    }
+    Ok(intersect(&merge(out), reg))
 }
 
 fn bases(r: &[Region]) -> i64 {
@@ -580,6 +624,15 @@ fn compare_cmd(args: &[String]) -> Result<(), String> {
         let targets = intersect(&merge(read_bed(t, None)?), &genes);
         sets.push(("targets", intersect(&conf, &targets)));
     }
+    // --hp-strata N: the gene region split into homopolymer runs of at least N bp and the rest
+    // (as the GIAB stratifications); on 39 HPRC genomes most indel differences lie in runs of
+    // 15 bp and more, where the short reads mostly disagree with the assembly truth by one base
+    if let Some(n) = m.get("hp-strata") {
+        let min: i64 = n.parse().map_err(|_| format!("--hp-strata: not a number: {n}"))?;
+        let hp = homopolymer_tracts(&gene_reg, &mut fa, min)?;
+        sets.push(("gene_loci_hp", hp.clone()));
+        sets.push(("gene_loci_not_hp", subtract(&gene_reg, &hp)));
+    }
     let mut rows = Vec::new();
     for (label, reg) in &sets {
         rows.extend(evaluate(label, reg, &truth, &calls, &mt));
@@ -771,6 +824,18 @@ mod tests {
         let c = vcf(&dir, "c.vcf", calls);
         let m = match_records(&t, &c, &mut fa).unwrap();
         (m.tm, m.cm)
+    }
+
+    #[test]
+    fn homopolymer_strata_split_the_region() {
+        let (_dir, mut fa) = reference();
+        let reg = vec![("chr1".to_string(), 10, 110)];
+        // the T run at 40..60 and the C fill from 95 on, one base wider on each side (cut to the
+        // region); the ATA repeat is no homopolymer
+        let hp = homopolymer_tracts(&reg, &mut fa, 10).unwrap();
+        assert_eq!(hp, vec![("chr1".to_string(), 39, 61), ("chr1".to_string(), 94, 110)]);
+        assert_eq!(subtract(&reg, &hp), vec![("chr1".to_string(), 10, 39), ("chr1".to_string(), 61, 94)]);
+        assert_eq!(homopolymer_tracts(&reg, &mut fa, 21).unwrap(), vec![("chr1".to_string(), 94, 110)]);
     }
 
     #[test]

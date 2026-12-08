@@ -2,7 +2,7 @@
 
     brca12-validate compare --sample S --calls CALLS.vcf.gz --truth TRUTH.vcf.gz \
         --truth-bed CONFIDENT.bed --regions assets/brca12_regions.bed \
-        --exons assets/brca12_exons.bed --reference GRCh38.fa --outdir DIR [--targets TARGETS.bed]
+        --exons assets/brca12_exons.bed --reference GRCh38.fa --outdir DIR [--targets TARGETS.bed] [--hp-strata N]
     brca12-validate collect --out TABLE.tsv [--region gene_loci] [--runtimes TIMES.tsv] SAMPLE=DIR ...
 
 `brca12-validate` is the second program of the repository, also in Rust (`src/bin/brca12-validate.rs`).
@@ -25,6 +25,13 @@ inside BRCA1/BRCA2:
   fall back to exact allele matching.
 - Matching sees every record within 2 kb of the genes, also outside the confident regions, so a match
   across the region border counts (truth inside the region, call just outside).
+- `--hp-strata N` adds two regions: `gene_loci_hp`, the homopolymer runs of at least N bp in the
+  gene region (one base wider on each side, so a left-aligned insertion counts by its padding base),
+  and `gene_loci_not_hp`, the rest of the gene region. Like the GIAB stratifications it only splits
+  the counts; `gene_loci` and `exons_pm20` stay as they are. On the 39 HPRC genomes 554 of 672 indel
+  FN and 255 of 323 indel FP lie in runs of at least 10 bp. Where at least 4 short reads span such a
+  run, the reads give the length of the call in 116 and the length of the HPRC truth in 25 of 141
+  differing groups; the truth there is mostly one base off.
 - Result: `DIR/summary.tsv` and `DIR/summary.json` (TP, FP, FN, recall and precision with Wilson 95 %
   intervals, F1, per region and type) and `DIR/records.tsv` with every record, its verdict and its
   group, so each count can be traced to the variants behind it.
