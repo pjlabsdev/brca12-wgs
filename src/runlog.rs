@@ -205,6 +205,7 @@ pub const KNOBS: &[(&str, &str)] = &[
     ("BRCA12_DIAG", "on (0: no single-diagonal alignment in tandem repeats)"),
     ("BRCA12_MISMAP", "5.0 (log10 a read can argue for one allele over another; 0 turns the cap off)"),
     ("BRCA12_STUTTER_CAP", "2.0 (log10 a read can argue against an indel allele in a repeat tract of 10 bp or more; 0 turns it off)"),
+    ("BRCA12_SV_FLANK", "250000 (bp around each gene searched for deletions and inversions from read pairs and split reads, and aligned from FASTQ; 0: only the gene region, gene +/- 2 kb from FASTQ)"),
     ("BRCA12_CNV_GATE", "on (0: exon copy number without the GC gate)"),
     ("BRCA12_DEBUG_POS", "none (debugging)"),
     ("BRCA12_DEBUG_ALL", "none (debugging)"),

@@ -419,6 +419,19 @@ fn in_regions(regions: &[Region], chrom: &str, pos: i64) -> bool {
     regions.iter().any(|(c, s, e, _)| c == chrom && *s < pos && pos <= *e)
 }
 
+/// how far around each gene read pairs and split reads are searched for deletions and inversions
+/// (BRCA12_SV_FLANK, bp; 0 = only the gene region as before). A deletion of a whole gene has both
+/// breakpoints outside the gene: simulated whole-gene deletions of BRCA1 (145 kb) and BRCA2 (105 kb)
+/// and one of 400 kb around BRCA1 were missed with the gene region alone. 1.1 ran Manta +/- 1 Mb.
+pub fn sv_flank() -> i64 {
+    std::env::var("BRCA12_SV_FLANK").ok().and_then(|v| v.parse().ok()).unwrap_or(250_000)
+}
+
+/// the gene an event overlaps (any part of start..end), else the gene at its start
+fn gene_over(regions: &[Region], chrom: &str, start: i64, end: i64) -> String {
+    regions.iter().find(|(c, s, e, _)| c == chrom && *s < end && start <= *e).map(|r| r.3.clone()).unwrap_or_default()
+}
+
 fn gene_at(regions: &[Region], chrom: &str, pos: i64) -> String {
     regions.iter().find(|(c, s, e, _)| c == chrom && *s < pos && pos <= *e).map(|r| r.3.clone()).unwrap_or_default()
 }
@@ -524,7 +537,9 @@ struct Signals {
     sd: f64,
 }
 
-fn sv_signals(recs: &[Rec], regions: &[Region]) -> Signals {
+/// `regions`: where signals are collected; `genes`: the gene regions, whose read pairs give the
+/// insert-size statistics (as before the wider search window)
+fn sv_signals(recs: &[Rec], regions: &[Region], genes: &[Region]) -> Signals {
     let min_mapq = 20u32;
     let mut kept: Vec<(&Rec, i64)> = vec![];
     let mut tlens = vec![];
@@ -534,7 +549,7 @@ fn sv_signals(recs: &[Rec], regions: &[Region]) -> Signals {
         }
         let span = span_of(&r.cigar, "MD=X");
         kept.push((r, span));
-        if r.flag & 2 != 0 && r.rnext_eq && 0 < r.tlen && r.tlen < 2000 {
+        if r.flag & 2 != 0 && r.rnext_eq && 0 < r.tlen && r.tlen < 2000 && in_regions(genes, &r.chrom, r.pos) {
             tlens.push(r.tlen);
         }
     }
@@ -610,6 +625,7 @@ fn clusters<T: Clone + Ord>(items: &[T], key: &dyn Fn(&T) -> (String, i64, i64),
 
 #[allow(clippy::too_many_arguments)]
 fn sv_entry(regions: &[Region], chrom: &str, start: i64, end: i64, signature: Vec<&str>, pairs: usize, split: usize, precise: bool, kind_len: &str) -> Value {
+    let gene = if sv_flank() > 0 { gene_over(regions, chrom, start, end) } else { gene_at(regions, chrom, start) };
     let mut ev = vec![];
     if pairs > 0 {
         ev.push("read pairs");
@@ -617,7 +633,7 @@ fn sv_entry(regions: &[Region], chrom: &str, start: i64, end: i64, signature: Ve
     if split > 0 {
         ev.push("split reads");
     }
-    let mut v = json!({"gene": gene_at(regions, chrom, start), "chrom": chrom, "pos": start, "end": end,
+    let mut v = json!({"gene": gene, "chrom": chrom, "pos": start, "end": end,
         "signature": signature, "evidence": ev, "discordantPairs": pairs, "splitReads": split,
         "breakpointPrecision": if precise { "exact (split reads)" } else { "approximate (read-pair span)" },
         "clippedReadsLeftJunction": 0, "clippedReadsRightJunction": 0});
@@ -625,9 +641,12 @@ fn sv_entry(regions: &[Region], chrom: &str, start: i64, end: i64, signature: Ve
     v
 }
 
-fn read_pair_svs(recs: &[Rec], regions: &[Region]) -> Vec<Value> {
-    let (min_support, min_del, min_inv, max_size) = (4usize, 50i64, 300i64, 200000i64);
-    let s = sv_signals(recs, regions);
+/// `regions`: the search windows (gene +/- sv_flank()); `genes`: the gene regions (insert sizes, gene names)
+fn read_pair_svs(recs: &[Rec], regions: &[Region], genes: &[Region]) -> Vec<Value> {
+    // with the wider window an event may span the whole window (gene +/- 250 kb)
+    let max_size: i64 = if sv_flank() > 0 { 600_000 } else { 200_000 };
+    let (min_support, min_del, min_inv) = (4usize, 50i64, 300i64);
+    let s = sv_signals(recs, regions, genes);
     let w = (s.med + 6.0 * s.sd) as i64;
     let key = |x: &Item| (x.0.clone(), x.1, x.2);
     let mut out: Vec<Value> = vec![];
@@ -644,7 +663,7 @@ fn read_pair_svs(recs: &[Rec], regions: &[Region]) -> Vec<Value> {
         let pnames: HashSet<&String> =
             s.dpairs.iter().filter(|x| x.0 == chrom && st - w <= x.1 && x.1 <= st + 20 && en - 20 <= x.2 && x.2 <= en + w).map(|x| &x.3).collect();
         if names.union(&pnames).count() >= min_support && min_del <= en - st && en - st <= max_size {
-            out.push(sv_entry(regions, &chrom, st, en - 1, vec!["read-pair deletion"], pnames.len(), names.len(), true, "deletedLength"));
+            out.push(sv_entry(genes, &chrom, st, en - 1, vec!["read-pair deletion"], pnames.len(), names.len(), true, "deletedLength"));
             used.extend(pnames.into_iter().cloned());
         }
     }
@@ -655,17 +674,22 @@ fn read_pair_svs(recs: &[Rec], regions: &[Region]) -> Vec<Value> {
         let en = its.iter().map(|x| x.2).min().unwrap();
         let near = out.iter().any(|o| o["chrom"] == chrom.as_str() && (o["pos"].as_i64().unwrap() - st).abs() < w && (o["end"].as_i64().unwrap() - en).abs() < w);
         if names.len() >= min_support && min_del <= en - st && en - st <= max_size && !near {
-            out.push(sv_entry(regions, &chrom, st, en - 1, vec!["read-pair deletion"], names.len(), 0, false, "deletedLength"));
+            out.push(sv_entry(genes, &chrom, st, en - 1, vec!["read-pair deletion"], names.len(), 0, false, "deletedLength"));
         }
     }
     let wi = (s.med + 5.0 * s.sd) as i64;
+    // inversions only inside the gene regions, as before the wider window: in the window around BRCA1
+    // (segmental duplications with BRCA1P1/NBR2) discordant ++/-- pairs gave a false 161 kb inversion
+    // over the whole gene in HG001
+    let ipairs: Vec<(String, i64, i64, String, &'static str)> = s.ipairs.iter().filter(|x| in_regions(genes, &x.0, x.1) && in_regions(genes, &x.0, x.2)).cloned().collect();
+    let isplit: Vec<Item> = s.isplit.iter().filter(|x| in_regions(genes, &x.0, x.1) && in_regions(genes, &x.0, x.2)).cloned().collect();
     let mut invs: Vec<Value> = vec![];
     let ikey = |x: &(String, i64, i64, String, &'static str)| (x.0.clone(), x.1, x.2);
-    for (chrom, a, b, its) in clusters(&s.ipairs, &ikey, wi) {
+    for (chrom, a, b, its) in clusters(&ipairs, &ikey, wi) {
         let names: HashSet<&String> = its.iter().map(|x| &x.3).collect();
         let pp: Vec<_> = its.iter().filter(|x| x.4 == "++").collect();
         let mm: Vec<_> = its.iter().filter(|x| x.4 == "--").collect();
-        let sp: Vec<&Item> = s.isplit.iter().filter(|x| x.0 == chrom && (x.1 - a).abs() <= wi && (x.2 - b).abs() <= wi).collect();
+        let sp: Vec<&Item> = isplit.iter().filter(|x| x.0 == chrom && (x.1 - a).abs() <= wi && (x.2 - b).abs() <= wi).collect();
         let (mut aa, mut bb) = (a, b);
         if !pp.is_empty() && !mm.is_empty() {
             aa = (pp.iter().map(|x| x.1).max().unwrap() + 150 + mm.iter().map(|x| x.1).min().unwrap()).div_euclid(2);
@@ -684,7 +708,7 @@ fn read_pair_svs(recs: &[Rec], regions: &[Region]) -> Vec<Value> {
         }
         let spn: HashSet<&String> = sp.iter().map(|x| &x.3).collect();
         if names.union(&spn).count() >= min_support && min_inv <= bb - aa && bb - aa <= max_size {
-            invs.push(sv_entry(regions, &chrom, aa, bb - 1, vec!["inversion", "read pairs"], names.len(), spn.len(), !sp.is_empty(), "invertedLength"));
+            invs.push(sv_entry(genes, &chrom, aa, bb - 1, vec!["inversion", "read pairs"], names.len(), spn.len(), !sp.is_empty(), "invertedLength"));
         }
     }
     out.extend(invs);
@@ -1071,7 +1095,17 @@ pub fn signals(path: &str, reference: &str, regions_bed: &[(String, u64, u64, St
             found.push(dup);
         }
     }
-    for sv in read_pair_svs(&recs, &regions) {
+    // deletions and inversions from read pairs and split reads in the gene regions +/- sv_flank()
+    let flank = sv_flank();
+    let wide: Vec<Region> = regions.iter().map(|(c, s, e, g)| (c.clone(), (s - flank).max(0), e + flank, g.clone())).collect();
+    let mut wide_recs: Vec<Rec> = vec![];
+    if flank > 0 {
+        for (c, s, e, _) in &wide {
+            reads::fetch(path, Some(reference), &format!("{c}:{}-{e}", s + 1), &mut |r: &Read| wide_recs.push(to_rec(r, &names)))?;
+        }
+    }
+    let (sv_recs, sv_regions) = if flank > 0 { (&wide_recs, &wide) } else { (&recs, &regions) };
+    for sv in read_pair_svs(sv_recs, sv_regions, &regions) {
         let covered = found.iter().any(|d| {
             d["chrom"] == sv["chrom"] && has_sig(d, "deletion")
                 && (d["pos"].as_i64().unwrap_or(0) - sv["pos"].as_i64().unwrap_or(0)).abs() <= 600
@@ -1087,6 +1121,35 @@ pub fn signals(path: &str, reference: &str, regions_bed: &[(String, u64, u64, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// a deletion of a whole gene: both breakpoints outside the gene region, found from read pairs in
+    /// the wider window and named after the gene it overlaps; with the gene region alone it is not seen
+    #[test]
+    fn whole_gene_deletion_from_read_pairs() {
+        let genes: Vec<Region> = vec![("chr17".into(), 43_044_294, 43_170_327, "BRCA1".into())];
+        let wide: Vec<Region> = vec![("chr17".into(), 42_794_294, 43_420_327, "BRCA1".into())];
+        let rec = |name: String, flag: u32, pos: i64, pnext: i64, tlen: i64| Rec {
+            name, flag, chrom: "chr17".into(), pos, mapq: 60, cigar: vec![(150, 'M')], rnext_eq: true, pnext, tlen,
+            seq: "A".repeat(150), qual: vec![30; 150], sa: None,
+        };
+        let mut recs = vec![];
+        // proper pairs inside the gene give the insert size (400 +/- a little)
+        for i in 0..200i64 {
+            let p = 43_050_000 + i * 300;
+            recs.push(rec(format!("p{i}"), 1 | 2 | 32, p, p + 250 + (i % 5) * 10, 400 + (i % 5) * 10));
+        }
+        // 8 discordant pairs across a deletion 43,035,001-43,180,000 (both ends outside the gene)
+        for i in 0..8i64 {
+            let p = 43_034_600 + i * 20;
+            recs.push(rec(format!("d{i}"), 1 | 32, p, 43_180_050 + i * 20, 145_600));
+        }
+        let wide_calls = read_pair_svs(&recs, &wide, &genes);
+        assert_eq!(wide_calls.len(), 1, "{wide_calls:?}");
+        assert_eq!(wide_calls[0]["gene"], "BRCA1");
+        assert!((wide_calls[0]["pos"].as_i64().unwrap() - 43_035_000).abs() < 1000);
+        // the gene region alone does not see the breakpoints
+        assert!(read_pair_svs(&recs, &genes, &genes).is_empty());
+    }
 
     #[test]
     fn infix_distance_matches_definition() {

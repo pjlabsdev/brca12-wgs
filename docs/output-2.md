@@ -122,6 +122,10 @@ upstream of BRCA1 exon 1, the common intronic BRCA2 Alu, the 980 bp BRCA1 intron
 pathogenic founder alleles BRCA2 c.156_157insAlu, BRCA1 exon 13 duplication and 3,835 bp deletion),
 Alu insertions from clipped read ends, extra tandem repeat copies, tandem duplications from
 outward-facing read pairs, deletions and inversions from discordant read pairs and split reads.
+Deletions are searched also in 250 kb around each gene (`BRCA12_SV_FLANK`), so that a deletion of
+the whole gene, whose breakpoints lie outside it, is found (up to 600 kb); such a deletion names the
+gene it overlaps. Inversions are searched only inside the genes. Rows of events that touch no exon
+are background signals (`class` `signal`) and do not count for the result.
 
 | column | meaning |
 |---|---|
