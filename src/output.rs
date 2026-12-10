@@ -559,7 +559,7 @@ pub fn run(r: &Run) -> io::Result<Value> {
     let mut rep = json!({
         "tool": "brca12-wgs", "version": env!("CARGO_PKG_VERSION"), "schema": SCHEMA,
         "sample": sample,
-        "input": {"files": [r.input], "reference": r.reference.unwrap_or(crate::refseq::BUILTIN)},
+        "input": input_info(r),
         "analysis_time": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
         "research_use_only": true,
         "analysed": if cnv_on { json!(["coverage", "read_qc", "small_variants", "annotation", "exon_copy_number", "structural_variants", "insertion_signals"]) }
@@ -595,4 +595,18 @@ pub fn run(r: &Run) -> io::Result<Value> {
     std::fs::write(format!("{}.html", r.prefix), crate::html::render(&rep))?;
     step.end(json!({"files": 6}));
     Ok(rep)
+}
+
+/// input files, reference and assembly; GRCh37 input with the reads lifted and left out (src/lift.rs)
+fn input_info(r: &Run) -> Value {
+    let mut v = json!({"files": [r.input], "reference": r.reference.unwrap_or(crate::refseq::BUILTIN)});
+    if crate::lift::input_is37(r.input, r.reference) {
+        let (lifted, left_out) = crate::lift::counts();
+        v["assembly"] = json!("GRCh37");
+        v["lift"] = json!({"to": "GRCh38", "chain": "UCSC hg38ToHg19, ungapped blocks on chr13 and chr17", "reads_lifted": lifted, "reads_left_out": left_out});
+        crate::runlog::decision("read", "input", "GRCh37 reads lifted", "reads across a border of the chain blocks are left out", json!({"reads_lifted": lifted, "reads_left_out": left_out}));
+    } else {
+        v["assembly"] = json!("GRCh38");
+    }
+    v
 }

@@ -885,7 +885,7 @@ pub fn to_bam(r1: &str, r2: &str, reference: &str, regions: &[(String, u64, u64,
 /// GRCh38 FASTA: contig table, the windows of both FASTQ target sets (default search window of large
 /// deletions and BRCA12_SV_FLANK=0) with their decoys, the uniqueness of every 31-mer of these
 /// windows in the whole reference, and the decoys per target set
-pub fn build_refpack(reference: &str, regions: &[(String, u64, u64, String)], out: &str) -> io::Result<()> {
+pub fn build_refpack(reference: &str, regions: &[(String, u64, u64, String)], out: &str, g37: Option<(&str, &str, &str)>) -> io::Result<()> {
     let contigs = crate::refseq::contigs(reference)?;
     let len = |c: &str| contigs.iter().find(|x| x.0 == c).map(|x| x.1).unwrap_or(0);
     let mut sets = vec![];
@@ -934,6 +934,42 @@ pub fn build_refpack(reference: &str, regions: &[(String, u64, u64, String)], ou
         segs.push((c, s, seq));
         bits_all.push(bits);
     }
+    // GRCh37: chain blocks, contig tables (hs37d5, hg19) and the GRCh37 sequence of the windows
+    let (mut lift, mut tables37, mut segs37) = (vec![], vec![], vec![]);
+    if let Some((hs37, hg19, chain)) = g37 {
+        lift = chain_blocks(chain, &["chr13", "chr17"])?;
+        for (label, fa) in [("hs37d5", hs37), ("hg19", hg19)] {
+            let c = crate::refseq::contigs(fa)?;
+            let m = contig_md5(fa, &c)?;
+            tables37.push((label.to_string(), c.into_iter().zip(m).map(|((n, l), m)| (n, l, m)).collect::<Vec<_>>()));
+        }
+        let c37 = crate::refseq::contigs(hs37)?;
+        let mut iv: Vec<(String, u64, u64)> = vec![];
+        for (c, s, q) in &segs {
+            for &(cc, bs, be, b37) in lift.iter().map(|(cc, bs, be, b37)| (cc, bs, be, b37)).collect::<Vec<_>>().iter() {
+                let e = s + q.len() as u64;
+                if cc == c && *bs < e && *s < *be {
+                    let (qs, qe) = ((*s).max(*bs), e.min(*be));
+                    iv.push((c.clone(), (qs - bs + b37).saturating_sub(CRAM_MARGIN), qe - bs + b37 + CRAM_MARGIN));
+                }
+            }
+        }
+        iv.sort();
+        let mut m37: Vec<(String, u64, u64)> = vec![];
+        for (c, s, e) in iv {
+            match m37.last_mut() {
+                Some(m) if m.0 == c && s <= m.2 => m.2 = m.2.max(e),
+                _ => m37.push((c, s, e)),
+            }
+        }
+        for (c, s, e) in m37 {
+            let n37 = c.trim_start_matches("chr").to_string();
+            let len = c37.iter().find(|x| x.0 == n37).map(|x| x.1).unwrap_or(e);
+            segs37.push((c, s, crate::refseq::fetch(hs37, &n37, s, e.min(len))?));
+        }
+        let bp: usize = segs37.iter().map(|x| x.2.len()).sum();
+        eprintln!("brca12-wgs build-refpack: GRCh37: {} chain blocks, {} windows, {bp} bp", lift.len(), segs37.len());
+    }
     let name = std::path::Path::new(reference).file_name().and_then(|n| n.to_str()).unwrap_or(reference);
     let pack = crate::refseq::Pack {
         source: format!("{name} (GRCh38), built by brca12-wgs {}", env!("CARGO_PKG_VERSION")),
@@ -942,6 +978,9 @@ pub fn build_refpack(reference: &str, regions: &[(String, u64, u64, String)], ou
         segs,
         unique_bits: bits_all,
         decoys: sets.into_iter().map(|(sig, _, scan)| (sig, scan.decoys)).collect(),
+        lift,
+        tables37,
+        segs37,
     };
     let mut gz = flate2::write::GzEncoder::new(vec![], flate2::Compression::best());
     gz.write_all(&pack.encode())?;
@@ -976,4 +1015,34 @@ fn contig_md5(reference: &str, contigs: &[(String, u64)]) -> io::Result<Vec<[u8;
         by_name.insert(name, h.finalize_reset().into());
     }
     contigs.iter().map(|(c, _)| by_name.get(c).copied().ok_or_else(|| io::Error::other(format!("{c}: not in {reference}")))).collect()
+}
+
+/// ungapped + strand blocks of a UCSC chain file (hg38ToHg19) between the same chromosomes:
+/// (chrom, GRCh38 start, end, GRCh37 start)
+fn chain_blocks(path: &str, chroms: &[&str]) -> io::Result<Vec<(String, u64, u64, u64)>> {
+    let rd = BufReader::new(flate2::read::MultiGzDecoder::new(std::fs::File::open(path)?));
+    let mut out = vec![];
+    let mut cur: Option<(String, u64, u64)> = None; // chrom, t, q
+    for line in rd.lines() {
+        let line = line?;
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.is_empty() {
+            continue;
+        }
+        if f[0] == "chain" {
+            let keep = chroms.contains(&f[2]) && f[2] == f[7] && f[4] == "+" && f[9] == "+";
+            cur = keep.then(|| (f[2].to_string(), f[5].parse().unwrap_or(0), f[10].parse().unwrap_or(0)));
+            continue;
+        }
+        if let Some((c, t, q)) = cur.as_mut() {
+            let size: u64 = f[0].parse().unwrap_or(0);
+            out.push((c.clone(), *t, *t + size, *q));
+            if f.len() == 3 {
+                *t += size + f[1].parse::<u64>().unwrap_or(0);
+                *q += size + f[2].parse::<u64>().unwrap_or(0);
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
 }

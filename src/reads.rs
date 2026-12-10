@@ -93,6 +93,23 @@ fn convert(r: &RecordBuf, tid_of: &dyn Fn(Option<usize>) -> i32) -> Option<Read>
 
 /// Contig names and lengths from the header of an alignment file.
 pub fn contigs(path: &str, reference: Option<&str>) -> io::Result<Vec<(String, u64)>> {
+    let raw = raw_contigs(path, reference)?;
+    // GRCh37 input: names as in GRCh38 ("chr17"), chr13 and chr17 with their GRCh38 lengths (src/lift.rs)
+    if crate::lift::input_is37(path, reference) {
+        return Ok(raw
+            .into_iter()
+            .map(|(n, l)| {
+                let c = crate::lift::canon(&n);
+                let l = crate::refseq::GRCH38.iter().find(|x| x.0 == c).map(|x| x.1).unwrap_or(l);
+                (c, l)
+            })
+            .collect());
+    }
+    Ok(raw)
+}
+
+/// Contig names and lengths exactly as in the header.
+pub fn raw_contigs(path: &str, reference: Option<&str>) -> io::Result<Vec<(String, u64)>> {
     let mut out = vec![];
     with_reader(path, reference, &mut |hdr, _| {
         out = hdr.reference_sequences().iter().map(|(n, m)| (n.to_string(), m.length().get() as u64)).collect();
@@ -171,31 +188,58 @@ pub fn fetch_depth(path: &str, reference: Option<&str>, region: &str, f: &mut dy
 fn fetch_with(path: &str, reference: Option<&str>, region: &str, depth_only: bool, f: &mut dyn FnMut(&Read)) -> io::Result<u64> {
     let (rd, header) = open(path, reference)?;
     let tid_of = |id: Option<usize>| id.map(|i| i as i32).unwrap_or(-1);
-    let region: noodles::core::Region = region.parse().map_err(err)?;
+    let names: Vec<String> = header.reference_sequences().keys().map(|k| k.to_string()).collect();
+    // GRCh37 input: the GRCh38 region in GRCh37 pieces, one per chain block (src/lift.rs)
+    let queries: Vec<(noodles::core::Region, Option<(u64, u64, i64)>)> = if crate::lift::input_is37(path, reference) {
+        let (c, se) = region.rsplit_once(':').ok_or_else(|| io::Error::other(format!("region {region}")))?;
+        let (s, e) = se.split_once('-').ok_or_else(|| io::Error::other(format!("region {region}")))?;
+        let (s, e): (u64, u64) = (s.replace(',', "").parse().map_err(err)?, e.replace(',', "").parse().map_err(err)?);
+        let Some(name) = names.iter().find(|n| crate::lift::canon(n) == c) else { return Ok(0) };
+        crate::lift::pieces(c, s - 1, e)
+            .into_iter()
+            .map(|(qs, qe, bs, be, off)| Ok((format!("{name}:{}-{qe}", qs + 1).parse().map_err(err)?, Some((bs, be, off)))))
+            .collect::<io::Result<_>>()?
+    } else {
+        vec![(region.parse().map_err(err)?, None)]
+    };
     let mut n = 0u64;
+    let mut handle = |read: Read, lift: Option<(u64, u64, i64)>, builtin: bool| -> io::Result<()> {
+        // safety net: bases from outside the built-in reference are never used
+        if builtin && !depth_only && read.seq.contains(&0) {
+            let chrom = names.get(read.tid.max(0) as usize).cloned().unwrap_or_default();
+            return Err(crate::errors::err("BW-E017", format!("{path}: a read at {chrom}:{} lies outside the GRCh38 part built into the program; give --reference with the FASTA the CRAM was compressed with", read.start + 1)));
+        }
+        let read = match lift {
+            Some((bs, be, off)) => match crate::lift::read(&read, &names, bs, be, off) {
+                Some(r) => r,
+                None => return Ok(()),
+            },
+            None => read,
+        };
+        n += 1;
+        f(&read);
+        Ok(())
+    };
     match rd {
         Rd::Bam(mut rd, index) => {
-            for r in rd.query(&header, &index, &region)?.records() {
-                let r = r?;
-                let buf = RecordBuf::try_from_alignment_record(&header, &r)?;
-                if let Some(read) = convert(&buf, &tid_of) {
-                    n += 1;
-                    f(&read);
+            for (region, lift) in &queries {
+                for r in rd.query(&header, &index, region)?.records() {
+                    let r = r?;
+                    let buf = RecordBuf::try_from_alignment_record(&header, &r)?;
+                    if let Some(read) = convert(&buf, &tid_of) {
+                        handle(read, *lift, false)?;
+                    }
                 }
             }
         }
         Rd::Cram(mut rd, index, builtin) => {
-            for r in rd.query(&header, &index, &region)?.records() {
-                let r = r?;
-                let buf = RecordBuf::try_from_alignment_record(&header, &r)?;
-                if let Some(read) = convert(&buf, &tid_of) {
-                    // safety net: bases from outside the built-in reference are never used
-                    if builtin && !depth_only && read.seq.contains(&0) {
-                        let chrom = header.reference_sequences().get_index(read.tid.max(0) as usize).map(|(n, _)| n.to_string()).unwrap_or_default();
-                        return Err(crate::errors::err("BW-E017", format!("{path}: a read at {chrom}:{} lies outside the GRCh38 part built into the program; give --reference with the FASTA the CRAM was compressed with", read.start + 1)));
+            for (region, lift) in &queries {
+                for r in rd.query(&header, &index, region)?.records() {
+                    let r = r?;
+                    let buf = RecordBuf::try_from_alignment_record(&header, &r)?;
+                    if let Some(read) = convert(&buf, &tid_of) {
+                        handle(read, *lift, builtin)?;
                     }
-                    n += 1;
-                    f(&read);
                 }
             }
         }

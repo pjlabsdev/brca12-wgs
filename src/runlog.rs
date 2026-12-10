@@ -208,6 +208,7 @@ pub const KNOBS: &[(&str, &str)] = &[
     ("BRCA12_STUTTER_CAP", "2.0 (log10 a read can argue against an indel allele in a repeat tract of 10 bp or more; 0 turns it off)"),
     ("BRCA12_SV_FLANK", "250000 (bp around each gene searched for deletions and inversions from read pairs and split reads, and aligned from FASTQ; 0: only the gene region, gene +/- 2 kb from FASTQ)"),
     ("BRCA12_CNV_GATE", "on (0: exon copy number without the GC gate)"),
+    ("BRCA12_LIFT37", "on (GRCh37 BAM/CRAM lifted to GRCh38 while read; 0: refused)"),
     ("BRCA12_DEBUG_POS", "none (debugging)"),
     ("BRCA12_DEBUG_ALL", "none (debugging)"),
     ("BRCA12_TEST_IO_FAULT", "none (test hook)"),

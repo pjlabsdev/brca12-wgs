@@ -18,10 +18,18 @@ use std::sync::{Mutex, OnceLock};
 /// the name the built-in pack is known by in arguments and logs
 pub const BUILTIN: &str = "builtin:GRCh38";
 static PACK_GZ: &[u8] = include_bytes!("../assets/grch38_brca12.pack.gz");
-const MAGIC: &[u8; 8] = b"B12REF02";
+const MAGIC: &[u8; 8] = b"B12REF03";
 
 pub fn is_builtin(reference: &str) -> bool {
     reference == BUILTIN
+}
+
+static FORCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// GRCh37 input: the sequence comes from the built-in GRCh38 pack even when --reference names a
+/// (GRCh37) FASTA; that FASTA is then only used to decode a CRAM file
+pub fn force_builtin() {
+    FORCE.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// the reference to use: the FASTA given, or the built-in pack
@@ -41,6 +49,13 @@ pub struct Pack {
     pub unique_bits: Vec<Vec<u8>>,
     /// decoy loci per target set, keyed by the checksum of the target 31-mers (fastq::scan_reference)
     pub decoys: Vec<(u64, Vec<(String, u64, u64)>)>,
+    /// GRCh37: ungapped blocks of the chain hg38ToHg19 on chr13 and chr17, + strand:
+    /// (GRCh38 chrom, GRCh38 start, GRCh38 end, GRCh37 start), 0-based, sorted
+    pub lift: Vec<(String, u64, u64, u64)>,
+    /// GRCh37 contig tables (label, then name, length, MD5): hs37d5 ("17") and hg19 ("chr17")
+    pub tables37: Vec<(String, Vec<(String, u64, [u8; 16])>)>,
+    /// GRCh37 sequence (chrom as "chr17", 0-based start, uppercase) of the windows a GRCh37 CRAM is read in
+    pub segs37: Vec<(String, u64, Vec<u8>)>,
 }
 
 fn rd_u64(b: &[u8], at: &mut usize) -> io::Result<u64> {
@@ -98,7 +113,33 @@ impl Pack {
             }
             decoys.push((sig, v));
         }
-        Ok(Pack { source, contigs, md5, segs, unique_bits, decoys })
+        let n = rd_u64(&b, &mut at)?;
+        let mut lift = vec![];
+        for _ in 0..n {
+            let c = String::from_utf8_lossy(rd_bytes(&b, &mut at)?).into_owned();
+            lift.push((c, rd_u64(&b, &mut at)?, rd_u64(&b, &mut at)?, rd_u64(&b, &mut at)?));
+        }
+        let n = rd_u64(&b, &mut at)?;
+        let mut tables37 = vec![];
+        for _ in 0..n {
+            let label = String::from_utf8_lossy(rd_bytes(&b, &mut at)?).into_owned();
+            let m = rd_u64(&b, &mut at)?;
+            let mut v = vec![];
+            for _ in 0..m {
+                let name = String::from_utf8_lossy(rd_bytes(&b, &mut at)?).into_owned();
+                let len = rd_u64(&b, &mut at)?;
+                v.push((name, len, rd_bytes(&b, &mut at)?.try_into().map_err(|_| io::Error::other("reference pack: bad MD5"))?));
+            }
+            tables37.push((label, v));
+        }
+        let n = rd_u64(&b, &mut at)?;
+        let mut segs37 = vec![];
+        for _ in 0..n {
+            let c = String::from_utf8_lossy(rd_bytes(&b, &mut at)?).into_owned();
+            let s = rd_u64(&b, &mut at)?;
+            segs37.push((c, s, rd_bytes(&b, &mut at)?.to_vec()));
+        }
+        Ok(Pack { source, contigs, md5, segs, unique_bits, decoys, lift, tables37, segs37 })
     }
 
     pub fn encode(&self) -> Vec<u8> {
@@ -127,6 +168,29 @@ impl Pack {
                 o.extend(e.to_le_bytes());
             }
         }
+        o.extend((self.lift.len() as u64).to_le_bytes());
+        for (c, s, e, s37) in &self.lift {
+            wr_bytes(&mut o, c.as_bytes());
+            o.extend(s.to_le_bytes());
+            o.extend(e.to_le_bytes());
+            o.extend(s37.to_le_bytes());
+        }
+        o.extend((self.tables37.len() as u64).to_le_bytes());
+        for (label, v) in &self.tables37 {
+            wr_bytes(&mut o, label.as_bytes());
+            o.extend((v.len() as u64).to_le_bytes());
+            for (n, l, m) in v {
+                wr_bytes(&mut o, n.as_bytes());
+                o.extend(l.to_le_bytes());
+                wr_bytes(&mut o, m);
+            }
+        }
+        o.extend((self.segs37.len() as u64).to_le_bytes());
+        for (c, s, q) in &self.segs37 {
+            wr_bytes(&mut o, c.as_bytes());
+            o.extend(s.to_le_bytes());
+            wr_bytes(&mut o, q);
+        }
         o
     }
 
@@ -153,7 +217,7 @@ type Fa = noodles::fasta::io::IndexedReader<noodles::fasta::io::BufReader<std::f
 
 /// sequence [start, end) (0-based) of chrom, uppercase, from the FASTA or the pack
 pub fn fetch(reference: &str, chrom: &str, start: u64, end: u64) -> io::Result<Vec<u8>> {
-    if is_builtin(reference) {
+    if is_builtin(reference) || FORCE.load(std::sync::atomic::Ordering::Relaxed) {
         return pack().get(chrom, start, end).map(|s| s.to_vec()).ok_or_else(|| {
             crate::errors::err("BW-E019", format!("{chrom}:{}-{end} is not in the built-in reference (give --reference GRCh38.fa)", start + 1))
         });
@@ -192,6 +256,10 @@ pub fn contigs(reference: &str) -> io::Result<Vec<(String, u64)>> {
 /// the pack knows by name has the same length and, where the header gives one, the same MD5 (M5)
 pub fn cram_check(header: &noodles::sam::Header) -> io::Result<()> {
     let p = pack();
+    let contigs: Vec<(String, u64)> = header.reference_sequences().iter().map(|(n, m)| (n.to_string(), m.length().get() as u64)).collect();
+    if crate::lift::enabled() && crate::lift::is37(&contigs) {
+        return cram_check37(header);
+    }
     for (name, map) in header.reference_sequences() {
         let name = name.to_string();
         let Some(i) = p.contigs.iter().position(|c| c.0 == name) else { continue };
@@ -210,24 +278,53 @@ pub fn cram_check(header: &noodles::sam::Header) -> io::Result<()> {
     Ok(())
 }
 
+/// GRCh37 CRAM: every contig of the header that hs37d5 or hg19 has by name has its length and M5
+fn cram_check37(header: &noodles::sam::Header) -> io::Result<()> {
+    use noodles::sam::header::record::value::map::reference_sequence::tag;
+    for (name, map) in header.reference_sequences() {
+        let name = name.to_string();
+        let len = map.length().get() as u64;
+        let known: Vec<&(String, u64, [u8; 16])> = pack().tables37.iter().filter_map(|t| t.1.iter().find(|c| c.0 == name)).collect();
+        if known.is_empty() {
+            continue;
+        }
+        if !known.iter().any(|c| c.1 == len) {
+            return Err(crate::errors::err("BW-E019", format!("CRAM: {name} has {len} bp, not the length of GRCh37 (hs37d5, hg19): another reference; give --reference with the FASTA the CRAM was compressed with")));
+        }
+        if let Some(m5) = map.other_fields().get(&tag::MD5_CHECKSUM) {
+            let m5 = m5.to_string().to_ascii_lowercase();
+            if !known.iter().any(|c| c.2.iter().map(|b| format!("{b:02x}")).collect::<String>() == m5) {
+                return Err(crate::errors::err("BW-E019", format!("CRAM: {name} has M5 {m5}, not that of GRCh37 (hs37d5, hg19): another reference; give --reference with the FASTA the CRAM was compressed with")));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// reference for reading CRAM without FASTA: every contig of the CRAM header in full length, the
 /// built-in GRCh38 sequence where known, byte 0 elsewhere (vendor/noodles-cram/PATCH.md)
 pub struct CramRef {
     lengths: HashMap<Vec<u8>, usize>,
+    /// GRCh37 input: the GRCh37 windows of the pack (names as "chr17")
+    g37: bool,
 }
 
 impl CramRef {
     pub fn new(header: &noodles::sam::Header) -> Self {
-        CramRef { lengths: header.reference_sequences().iter().map(|(n, m)| (n.to_vec(), m.length().get())).collect() }
+        let contigs: Vec<(String, u64)> = header.reference_sequences().iter().map(|(n, m)| (n.to_string(), m.length().get() as u64)).collect();
+        CramRef {
+            lengths: header.reference_sequences().iter().map(|(n, m)| (n.to_vec(), m.length().get())).collect(),
+            g37: crate::lift::enabled() && crate::lift::is37(&contigs),
+        }
     }
 }
 
 impl noodles::fasta::repository::Adapter for CramRef {
     fn get(&mut self, name: &[u8]) -> Option<io::Result<noodles::fasta::Record>> {
         let len = *self.lengths.get(name)?;
-        let chrom = String::from_utf8_lossy(name);
+        let (chrom, segs) = if self.g37 { (crate::lift::canon(&String::from_utf8_lossy(name)), &pack().segs37) } else { (String::from_utf8_lossy(name).into_owned(), &pack().segs) };
         let mut seq = vec![0u8; len];
-        for (c, s, q) in &pack().segs {
+        for (c, s, q) in segs {
             if *c == chrom && (*s as usize) < len {
                 let e = (*s as usize + q.len()).min(len);
                 seq[*s as usize..e].copy_from_slice(&q[..e - *s as usize]);
@@ -253,6 +350,9 @@ mod tests {
             segs: vec![("chr1".into(), 100, b"ACGTACGTAC".to_vec())],
             unique_bits: vec![vec![0b0000_0101, 0]],
             decoys: vec![(7, vec![("chr2".into(), 5, 9)])],
+            lift: vec![("chr1".into(), 100, 200, 50)],
+            tables37: vec![("t".into(), vec![("1".into(), 900, [3; 16])])],
+            segs37: vec![("chr1".into(), 50, b"ACGT".to_vec())],
         };
         let mut gz = flate2::write::GzEncoder::new(vec![], flate2::Compression::best());
         std::io::Write::write_all(&mut gz, &p.encode()).unwrap();

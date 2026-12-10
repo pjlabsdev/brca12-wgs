@@ -1,0 +1,163 @@
+//! GRCh37 input (hs37d5 "17" or hg19 "chr17"): the reads are lifted to GRCh38 while they are read, so
+//! that the whole analysis runs unchanged on GRCh38. The built-in reference pack (src/refseq.rs) holds
+//! the ungapped blocks of the UCSC chain hg38ToHg19 on chr13 and chr17. A read that lies completely
+//! inside one block is moved by the offset of that block (its CIGAR stays valid: a block has no gap);
+//! a read across a block border is left out and counted. Mate and SA positions are lifted the same
+//! way; a mate outside every block is treated as unplaced. BRCA12_LIFT37=0 refuses GRCh37 input as
+//! before (BW-E019).
+use crate::reads::Read;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+/// GRCh37 lengths of chr13 and chr17 (hs37d5, hg19)
+pub const GRCH37: [(&str, u64); 2] = [("chr13", 115_169_878), ("chr17", 81_195_210)];
+
+pub fn enabled() -> bool {
+    !std::env::var("BRCA12_LIFT37").is_ok_and(|v| v == "0")
+}
+
+/// "17" -> "chr17", "MT" -> "chrM"; names with "chr" and other contigs stay
+pub fn canon(name: &str) -> String {
+    if name.starts_with("chr") {
+        return name.to_string();
+    }
+    match name {
+        "MT" => "chrM".into(),
+        n if n == "X" || n == "Y" || n.parse::<u32>().is_ok_and(|x| (1..=22).contains(&x)) => format!("chr{n}"),
+        n => n.to_string(),
+    }
+}
+
+/// the input is GRCh37: chr13 or chr17 (with or without "chr") has its GRCh37 length
+pub fn is37(contigs: &[(String, u64)]) -> bool {
+    contigs.iter().any(|(n, l)| GRCH37.iter().any(|(c, l37)| canon(n) == *c && l == l37))
+}
+
+/// blocks of one GRCh38 chromosome, by GRCh38 and by GRCh37 start
+struct Blocks {
+    by38: Vec<(u64, u64, u64)>, // s38, e38, s37
+    by37: Vec<(u64, u64, u64)>, // s37, e37, s38
+}
+
+fn blocks() -> &'static HashMap<String, Blocks> {
+    static B: OnceLock<HashMap<String, Blocks>> = OnceLock::new();
+    B.get_or_init(|| {
+        let mut m: HashMap<String, Blocks> = HashMap::new();
+        for (c, s, e, s37) in &crate::refseq::pack().lift {
+            let b = m.entry(c.clone()).or_insert(Blocks { by38: vec![], by37: vec![] });
+            b.by38.push((*s, *e, *s37));
+            b.by37.push((*s37, s37 + (e - s), *s));
+        }
+        for b in m.values_mut() {
+            b.by38.sort();
+            b.by37.sort();
+        }
+        m
+    })
+}
+
+/// pieces of a GRCh38 interval [s, e) of chrom in GRCh37: (GRCh37 query start, end, block start,
+/// block end, offset GRCh38 - GRCh37)
+pub fn pieces(chrom: &str, s: u64, e: u64) -> Vec<(u64, u64, u64, u64, i64)> {
+    let Some(b) = blocks().get(chrom) else { return vec![] };
+    b.by38
+        .iter()
+        .filter(|&&(bs, be, _)| bs < e && s < be)
+        .map(|&(bs, be, b37)| {
+            let off = bs as i64 - b37 as i64;
+            let (qs, qe) = (s.max(bs), e.min(be));
+            ((qs as i64 - off) as u64, (qe as i64 - off) as u64, b37, b37 + (be - bs), off)
+        })
+        .collect()
+}
+
+/// GRCh37 position (0-based) of chrom -> GRCh38, when it lies in a block
+pub fn pos37(chrom: &str, p: u64) -> Option<u64> {
+    let b = blocks().get(chrom)?;
+    let i = b.by37.partition_point(|x| x.0 <= p).checked_sub(1)?;
+    let (s37, e37, s38) = b.by37[i];
+    (p < e37).then(|| p - s37 + s38)
+}
+
+static DROPPED: AtomicU64 = AtomicU64::new(0);
+static LIFTED: AtomicU64 = AtomicU64::new(0);
+
+/// reads lifted and reads left out (across a block border) so far
+pub fn counts() -> (u64, u64) {
+    (LIFTED.load(Ordering::Relaxed), DROPPED.load(Ordering::Relaxed))
+}
+
+/// lift a read that was fetched for block [b37s, b37e) with offset off; None: across a block border
+pub fn read(r: &Read, names: &[String], b37s: u64, b37e: u64, off: i64) -> Option<Read> {
+    if r.start < b37s || r.end > b37e {
+        DROPPED.fetch_add(1, Ordering::Relaxed);
+        return None;
+    }
+    LIFTED.fetch_add(1, Ordering::Relaxed);
+    let mut x = r.clone();
+    x.start = (r.start as i64 + off) as u64;
+    x.end = (r.end as i64 + off) as u64;
+    if r.mate_tid >= 0 && r.mate_start >= 0 {
+        let mc = names.get(r.mate_tid as usize).map(|n| canon(n)).unwrap_or_default();
+        match pos37(&mc, r.mate_start as u64) {
+            Some(p) => x.mate_start = p as i64,
+            None => {
+                x.mate_tid = -1;
+                x.mate_start = -1;
+            }
+        }
+    }
+    // SA: chrom,pos,strand,CIGAR,MAPQ,NM; entries outside every block are left out
+    x.sa = r.sa.as_ref().and_then(|sa| {
+        let v: Vec<String> = sa
+            .split(';')
+            .filter(|e| !e.is_empty())
+            .filter_map(|e| {
+                let f: Vec<&str> = e.split(',').collect();
+                let c = canon(f.first()?);
+                let p = pos37(&c, f.get(1)?.parse::<u64>().ok()?.checked_sub(1)?)?;
+                Some(format!("{c},{},{}", p + 1, f[2..].join(",")))
+            })
+            .collect();
+        (!v.is_empty()).then(|| v.iter().map(|e| format!("{e};")).collect())
+    });
+    Some(x)
+}
+
+/// per input file: is it GRCh37 (cached, the header is read once)
+pub fn input_is37(path: &str, reference: Option<&str>) -> bool {
+    static C: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    let m = C.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(v) = m.lock().unwrap().get(path) {
+        return *v;
+    }
+    let v = enabled() && crate::reads::raw_contigs(path, reference).is_ok_and(|c| is37(&c));
+    m.lock().unwrap().insert(path.to_string(), v);
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        assert_eq!(canon("17"), "chr17");
+        assert_eq!(canon("chr17"), "chr17");
+        assert_eq!(canon("MT"), "chrM");
+        assert_eq!(canon("GL000192.1"), "GL000192.1");
+        assert!(is37(&[("17".into(), 81_195_210)]));
+        assert!(!is37(&[("chr17".into(), 83_257_441)]));
+    }
+
+    #[test]
+    fn brca_blocks() {
+        // BRCA1 and BRCA2 lie each in one block of the chain (offsets +1847983 and -574137)
+        assert_eq!(pos37("chr17", 41_196_311), Some(43_044_294));
+        assert_eq!(pos37("chr13", 32_889_213), Some(32_315_076));
+        let p = pieces("chr17", 43_044_294, 43_170_327);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].0, 41_196_311);
+    }
+}

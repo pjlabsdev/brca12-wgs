@@ -11,6 +11,7 @@ mod exon_cnv;
 mod exons;
 mod fastq;
 mod hgvs;
+mod lift;
 mod charts;
 mod html;
 mod mcp;
@@ -206,11 +207,14 @@ fn preflight(inputs: &[&str], reference: Option<&str>, out: &str) {
                     Err(e) if e.to_string().starts_with("BW-E019") => errors::fail("BW-E019", e.to_string().trim_start_matches("BW-E019 ")),
                     Err(_) => continue,
                 };
+                if lift::enabled() && lift::is37(&reads::raw_contigs(p, None).unwrap_or_default()) {
+                    continue;
+                }
                 {
                     for (c, l) in refseq::GRCH38 {
                         if let Some((n, have)) = contigs.iter().find(|x| x.0 == c || x.0 == c.trim_start_matches("chr")) {
                             if *have != l {
-                                errors::fail("BW-E019", &format!("{p}: {n} has {have} bp, GRCh38 {c} has {l} bp: the input is aligned to another assembly; give --reference with that FASTA"));
+                                errors::fail("BW-E019", &format!("{p}: {n} has {have} bp, GRCh38 {c} has {l} bp (GRCh37 {}): the input is aligned to another assembly", lift::GRCH37.iter().find(|x| x.0 == c).map(|x| x.1).unwrap_or(0)));
                             }
                         }
                     }
@@ -313,6 +317,10 @@ fn cmd_run(args: &[String]) -> io::Result<()> {
         if !dir.as_os_str().is_empty() { std::fs::create_dir_all(dir)?; }
     }
     let t0 = std::time::Instant::now();
+    if lift::input_is37(input, reference.as_deref()) {
+        refseq::force_builtin();
+        runlog::decision("read", "input", "GRCh37 input lifted to GRCh38", "chr13/chr17 have their GRCh37 lengths; reads are moved along the ungapped blocks of the chain hg38ToHg19 (BRCA12_LIFT37)", serde_json::json!({"assembly": "GRCh37"}));
+    }
     output::run(&output::Run { input, reference: reference.as_deref(), prefix, exons: &exons_bed, regions: &regions,
                                calling_padding: 200, settings: &exons::DEFAULT })?;
     // report part for Genome (genome.report.v1), from PREFIX.json and the log header
@@ -331,11 +339,16 @@ fn cmd_run(args: &[String]) -> io::Result<()> {
 /// `build-refpack GRCh38.fa OUT.pack.gz`: the built-in reference pack (src/refseq.rs)
 fn cmd_build_refpack(args: &[String]) -> io::Result<()> {
     let (Some(r), Some(o)) = (args.first(), args.get(1)) else {
-        return Err(io::Error::other("usage: brca12-wgs build-refpack GRCh38.fa OUT.pack.gz [--regions BED]"));
+        return Err(io::Error::other("usage: brca12-wgs build-refpack GRCh38.fa OUT.pack.gz [--regions BED] [--grch37 hs37d5.fa --hg19 hg19.fa --chain hg38ToHg19.over.chain.gz]"));
     };
     let regions = read_bed(&arg(args, "--regions").unwrap_or_else(|| "assets/brca12_regions.bed".into()))?;
     rayon::ThreadPoolBuilder::new().build_global().ok();
-    fastq::build_refpack(r, &regions, o)
+    let g37 = match (arg(args, "--grch37"), arg(args, "--hg19"), arg(args, "--chain")) {
+        (Some(a), Some(b), Some(c)) => Some((a, b, c)),
+        (None, None, None) => None,
+        _ => return Err(io::Error::other("--grch37 hs37d5.fa, --hg19 hg19.fa and --chain hg38ToHg19.over.chain.gz go together")),
+    };
+    fastq::build_refpack(r, &regions, o, g37.as_ref().map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str())))
 }
 
 fn cmd_call(args: &[String]) -> io::Result<()> {
