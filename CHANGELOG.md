@@ -11,6 +11,11 @@
   each, median of 15 runs): wall 5.0 s against 6.1 s, CPU 18.6 s against 19.1 s
   (`validation/results/call_time_2.0.tsv`). Before, one cluster after the other: 31 s wall for
   HG00438; with the parallel clusters alone 8.1 s wall and 30.4 s CPU, slower than GATK.
+- Software report of 2.0 (`docs/paper/brca12-wgs-report.html` and `.pdf`, built by
+  `docs/paper/build_report_2.py` from the result files): design, the unseen measurement on 184
+  HPRC release 2 genomes next to GATK HaplotypeCaller, the filter SB as a development result, GIAB
+  from FASTQ, the ten carriers, large deletions and run time; the 1.x application note stays as
+  released.
 - Validation results for the report of 2.0: the ten 1000 Genomes carriers of pathogenic variants
   with the release candidate (`validation/pathogenic/results/carriers_2.0.tsv`, from the NYGC CRAMs
   over both genes +/- 250 kb): all ten `pathogenic` with the expected HGVS name, the other gene
