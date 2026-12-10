@@ -12,6 +12,13 @@
   (GIAB 205/205 with the default, HPRC 302/304 with `--ref-overlap`, which HPRC's overlapping truth
   records need; without it vcfeval counts a correct two-allele homopolymer call as 1 FP and 2 FN).
   Manual page `docs/manual/validate.md`, 8 regression tests.
+- `brca12-validate compare --hp-strata N` splits the gene region into homopolymer runs of at least
+  N bp (`gene_loci_hp`) and the rest (`gene_loci_not_hp`); without the option the output is
+  unchanged. 39 HPRC genomes, indels: in runs >= 10 bp TP/FN/FP 1682/554/255, elsewhere 958/118/69.
+  Checked against the reads: where the call and the HPRC truth differ in a run of >= 15 bp and at
+  least 4 reads span the run, the reads agree with the call in 116 and with the truth in 25 of 141
+  groups. A filter that dropped HPRC truth deletion+insertion pairs that cancel each other was tried
+  and discarded: the reads show real deletions there (for example 30 of 45 reads at chr13:32349816).
 - brca12-wgs 2.0, transparency as in kir-wgs and hla-wgs: every analysis writes a run log
   `PREFIX.log.jsonl` / `PREFIX.log.txt` (schema `genome.log.v1`) with the header (version, platform,
   parameters, every `BRCA12_*` switch with its default, inputs with size and CRC-32), every step with
