@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 2.0.0 (2026-12-10)
+
+brca12-wgs 2.0 is one Rust program that replaces the Nextflow pipeline of 1.x for whole genomes:
+own read selection and aligner for paired FASTQ, own small-variant caller, structural variants,
+exon copy number, coverage, HGVS names, ClinVar and gnomAD, result page, run log, MCP server and
+the validation program `brca12-validate`, with packages for macOS, Linux and Windows. Measured
+once, frozen, on 184 unseen HPRC release 2 genomes next to GATK HaplotypeCaller (software report
+`docs/paper/brca12-wgs-report.pdf`). The 1.x pipeline stays in the repository for exomes, panels
+and amplicons.
+
 - Caller faster, output byte-identical: the candidate clusters of a region are called in parallel
   (rayon, all cores; `RAYON_NUM_THREADS` limits them) and put back in order, and the pair-HMM keeps
   its left neighbours in registers and walks fixed-length slices (the same operations in the same

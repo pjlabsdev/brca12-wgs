@@ -621,7 +621,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--fonts")
     p.add_argument("--version", default="2.0.0")
-    p.add_argument("--date", default="December 2026")
+    p.add_argument("--date", default="10 December 2026")
     p.add_argument("--doi", default="10.5281/zenodo.24173638")
     args = p.parse_args(argv)
     sys.stdout.write(build(Data(), args.fonts, args.version, args.date, args.doi))

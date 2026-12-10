@@ -1,6 +1,6 @@
 [package]
 name = "brca12-wgs"
-version = "2.0.0-dev"
+version = "2.0.0"
 edition = "2024"
 description = "BRCA1/BRCA2 germline analysis from whole-genome sequencing in one program (GRCh38), research use only"
 license = "MIT"

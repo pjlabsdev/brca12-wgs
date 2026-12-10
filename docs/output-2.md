@@ -1,4 +1,4 @@
-# Output (brca12-wgs 2.0, in development)
+# Output (brca12-wgs 2.0)
 
 `brca12-wgs INPUT.bam|INPUT.cram OUTPREFIX --reference REF.fa` (or `R1.fastq.gz R2.fastq.gz
 OUTPREFIX --reference REF.fa`) writes, in the form of the hla-wgs output: `OUTPREFIX.html` (the
@@ -158,7 +158,7 @@ Schema `genome.brca12.v2`.
 
 ```json
 {
-  "tool": "brca12-wgs", "version": "2.0.0-dev", "schema": "genome.brca12.v2",
+  "tool": "brca12-wgs", "version": "2.0.0", "schema": "genome.brca12.v2",
   "sample": "PJ", "input": {"files": ["PJ.bam"], "reference": null},
   "analysis_time": 1795426512, "research_use_only": true,
   "analysed": ["coverage", "read_qc"],
