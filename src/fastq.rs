@@ -1,8 +1,9 @@
 //! Paired FASTQ input: the read pairs of BRCA1/BRCA2 are pulled out of a whole-genome FASTQ and
 //! aligned inside the program, after hla-wgs. Research use only.
 //!
-//! 1. Targets: the gene regions +/- 2 kb (BRCA1 with the pseudogene BRCA1P1) and the control windows
-//!    of the exon copy-number panel.
+//! 1. Targets: the gene regions +/- 250 kb (the search window of large deletions, sv::sv_flank;
+//!    +/- 2 kb with BRCA12_SV_FLANK=0; BRCA1 with the pseudogene BRCA1P1) and the control windows of
+//!    the exon copy-number panel.
 //! 2. One pass over the reference gives the genome-unique 31-mers and the decoys. Genome-unique 31-mers: every 31-mer of the targets that occurs exactly once in the whole
 //!    reference (both strands). Reads of repeats from elsewhere (Alu, L1) do not share such a k-mer
 //!    and are not pulled in, which replaces the mapping quality a whole-genome alignment would give.
@@ -69,9 +70,11 @@ fn read_fasta_region(fa: &mut noodles::fasta::io::IndexedReader<noodles::fasta::
     Ok(fa.query(&region)?.sequence().as_ref().iter().map(|b| b.to_ascii_uppercase()).collect())
 }
 
-/// gene regions +/- 2 kb and the exon CNV control windows, merged per chromosome
+/// gene regions +/- 250 kb (+/- 2 kb with BRCA12_SV_FLANK=0) and the exon CNV control windows, merged per chromosome
 pub fn targets(reference: &str, regions: &[(String, u64, u64, String)], lengths: &[(String, u64)]) -> io::Result<Vec<Target>> {
-    let mut iv: Vec<(String, u64, u64)> = regions.iter().map(|(c, s, e, _)| (c.clone(), s.saturating_sub(FLANK), e + FLANK)).collect();
+    // the gene regions +/- 2 kb, or +/- the search window of large deletions (sv::sv_flank) when wider
+    let fl = FLANK.max(crate::sv::sv_flank().max(0) as u64);
+    let mut iv: Vec<(String, u64, u64)> = regions.iter().map(|(c, s, e, _)| (c.clone(), s.saturating_sub(fl), e + fl)).collect();
     for (_, c, s, e) in exon_cnv::panel().controls {
         iv.push((c, s.saturating_sub(500), e + 500));
     }
