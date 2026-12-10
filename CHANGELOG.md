@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+## 2.0.0 (2026-12-10)
+
+brca12-wgs 2.0 is one Rust program that replaces the Nextflow pipeline of 1.x for whole genomes:
+own read selection and aligner for paired FASTQ, own small-variant caller, structural variants,
+exon copy number, coverage, HGVS names, ClinVar and gnomAD, result page, run log, MCP server and
+the validation program `brca12-validate`, with packages for macOS, Linux and Windows. Measured
+once, frozen, on 184 unseen HPRC release 2 genomes next to GATK HaplotypeCaller (software report
+`docs/paper/brca12-wgs-report.pdf`). The 1.x pipeline stays in the repository for exomes, panels
+and amplicons.
+
+- Caller faster, output byte-identical: the candidate clusters of a region are called in parallel
+  (rayon, all cores; `RAYON_NUM_THREADS` limits them) and put back in order, and the pair-HMM keeps
+  its left neighbours in registers and walks fixed-length slices (the same operations in the same
+  order). All call VCFs of the 38 development HPRC genomes are identical to before, and one thread
+  gives the same as four. Small-variant step on the reads over both genes, 5 development HPRC
+  genomes x 3 rounds alternating with GATK HaplotypeCaller 4.6.1.0 on the same machine (4 threads
+  each, median of 15 runs): wall 5.0 s against 6.1 s, CPU 18.6 s against 19.1 s
+  (`validation/results/call_time_2.0.tsv`). Before, one cluster after the other: 31 s wall for
+  HG00438; with the parallel clusters alone 8.1 s wall and 30.4 s CPU, slower than GATK.
+- Software report of 2.0 (`docs/paper/brca12-wgs-report.html` and `.pdf`, built by
+  `docs/paper/build_report_2.py` from the result files): design, the unseen measurement on 184
+  HPRC release 2 genomes next to GATK HaplotypeCaller, the filter SB as a development result, GIAB
+  from FASTQ, the ten carriers, large deletions and run time; the 1.x application note stays as
+  released.
+- Validation results for the report of 2.0: the ten 1000 Genomes carriers of pathogenic variants
+  with the release candidate (`validation/pathogenic/results/carriers_2.0.tsv`, from the NYGC CRAMs
+  over both genes +/- 250 kb): all ten `pathogenic` with the expected HGVS name, the other gene
+  `none`; the GATK call set has the 5 bp deletion of NA19397 only as VQSR-filtered. The filter SB
+  measurement as tables of `brca12-validate collect` (`validation/snv_strand`), every unmatched
+  exon record of the unseen measurement (`validation/unseen_2_0/results/exon_errors.tsv`) and the
+  single run times of the large-deletion timing on the Mac
+  (`validation/large_deletions/runtime_hg001.tsv`, taken with other load on the Mac).
+- Caller: filter `SB` for heterozygous SNVs whose alt reads lie on one strand (SOR > 3) and make up
+  less than 30 % of the reads. These are strand-specific sequencing errors, mostly G>T / C>A right
+  next to a poly-A/T run. 38 HPRC genomes (1000 Genomes NYGC 30x, truth HPRC v2.0, development
+  set): false SNVs in the gene loci 69 -> 29 (GATK HaplotypeCaller on the same reads: 26), true SNVs
+  7,411 unchanged, indels unchanged. GIAB NovaSeq HG003-HG007 (check set) unchanged. Found by the
+  unseen measurement of 2.0 (184 HPRC release 2 genomes: 304 false SNVs against 151 of GATK).
+  A ClinVar pathogenic SNV with `SB` becomes `candidate`, never dropped. `BRCA12_SNV_SB=0`: output
+  byte-identical to before (checked on 2 genomes).
 - Large deletions: deletions are now searched from discordant read pairs and split reads in 250 kb
   around each gene (up to 600 kb long), and from FASTQ these windows are aligned as well; an event
   is named after the gene it overlaps. Before, only the gene region was read, so a deletion of the

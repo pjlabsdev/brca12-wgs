@@ -25,6 +25,7 @@ again. After the change is confirmed on unseen data, the switch is removed in th
 | `BRCA12_PARTIAL_MATE` | rule | `1`: the partner of a partly aligned mate always gets MAPQ 0; `0`: never |
 | `BRCA12_PARTIAL_KEEP` | 0.45 | a partly aligned mate in a proper pair covering this share keeps its partner's MAPQ |
 | `BRCA12_DIAG` | on | `0`: no single-diagonal alignment in tandem repeats |
+| `BRCA12_SNV_SB` | on | `0`: no filter `SB` (heterozygous SNV with SOR > 3 and alt reads below 30 %) |
 | `BRCA12_MISMAP` | 5.0 | log10 a read can argue for one allele over another; `0` turns the cap off |
 | `BRCA12_STUTTER_CAP` | 2.0 | log10 a read can argue against an indel allele in a repeat tract of 10 bp or more |
 | `BRCA12_SV_FLANK` | 250000 | bp around each gene in which deletions and inversions are searched from read pairs and split reads (also aligned from FASTQ); `0`: only the gene region (gene +/- 2 kb from FASTQ) |

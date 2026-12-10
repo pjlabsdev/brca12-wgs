@@ -1,0 +1,158 @@
+{
+ "tool": "brca12-wgs",
+ "frozen_commit": "9073396",
+ "samples": 184,
+ "truth": "HPRC release 2 minigraph-cactus GRCh38 wave VCF",
+ "comparison": "NYGC GATK HaplotypeCaller (1000 Genomes 30x release, PASS)",
+ "results": [
+  {
+   "tool": "brca12",
+   "region": "exons_pm20",
+   "type": "INDEL",
+   "TP": 284,
+   "FN": 16,
+   "FP": 21,
+   "TPcall": 284
+  },
+  {
+   "tool": "brca12",
+   "region": "exons_pm20",
+   "type": "SNV",
+   "TP": 2936,
+   "FN": 1,
+   "FP": 8,
+   "TPcall": 2938
+  },
+  {
+   "tool": "brca12",
+   "region": "gene_loci_hp",
+   "type": "INDEL",
+   "TP": 7451,
+   "FN": 1020,
+   "FP": 707,
+   "TPcall": 7392
+  },
+  {
+   "tool": "brca12",
+   "region": "gene_loci_hp",
+   "type": "SNV",
+   "TP": 419,
+   "FN": 213,
+   "FP": 187,
+   "TPcall": 546
+  },
+  {
+   "tool": "brca12",
+   "region": "gene_loci_not_hp",
+   "type": "INDEL",
+   "TP": 4491,
+   "FN": 123,
+   "FP": 62,
+   "TPcall": 4699
+  },
+  {
+   "tool": "brca12",
+   "region": "gene_loci_not_hp",
+   "type": "SNV",
+   "TP": 37613,
+   "FN": 21,
+   "FP": 118,
+   "TPcall": 38434
+  },
+  {
+   "tool": "brca12",
+   "region": "gene_loci",
+   "type": "INDEL",
+   "TP": 11935,
+   "FN": 1132,
+   "FP": 767,
+   "TPcall": 11813
+  },
+  {
+   "tool": "brca12",
+   "region": "gene_loci",
+   "type": "SNV",
+   "TP": 38032,
+   "FN": 234,
+   "FP": 304,
+   "TPcall": 38870
+  },
+  {
+   "tool": "gatk",
+   "region": "exons_pm20",
+   "type": "INDEL",
+   "TP": 287,
+   "FN": 13,
+   "FP": 16,
+   "TPcall": 287
+  },
+  {
+   "tool": "gatk",
+   "region": "exons_pm20",
+   "type": "SNV",
+   "TP": 2934,
+   "FN": 3,
+   "FP": 1,
+   "TPcall": 2936
+  },
+  {
+   "tool": "gatk",
+   "region": "gene_loci_hp",
+   "type": "INDEL",
+   "TP": 7494,
+   "FN": 977,
+   "FP": 807,
+   "TPcall": 7419
+  },
+  {
+   "tool": "gatk",
+   "region": "gene_loci_hp",
+   "type": "SNV",
+   "TP": 420,
+   "FN": 212,
+   "FP": 104,
+   "TPcall": 546
+  },
+  {
+   "tool": "gatk",
+   "region": "gene_loci_not_hp",
+   "type": "INDEL",
+   "TP": 4487,
+   "FN": 127,
+   "FP": 73,
+   "TPcall": 4706
+  },
+  {
+   "tool": "gatk",
+   "region": "gene_loci_not_hp",
+   "type": "SNV",
+   "TP": 37595,
+   "FN": 39,
+   "FP": 47,
+   "TPcall": 38434
+  },
+  {
+   "tool": "gatk",
+   "region": "gene_loci",
+   "type": "INDEL",
+   "TP": 11978,
+   "FN": 1089,
+   "FP": 878,
+   "TPcall": 11887
+  },
+  {
+   "tool": "gatk",
+   "region": "gene_loci",
+   "type": "SNV",
+   "TP": 38015,
+   "FN": 251,
+   "FP": 151,
+   "TPcall": 38872
+  }
+ ],
+ "call_time_s_median": 36.464,
+ "gene_results": {
+  "BRCA1:none": 184,
+  "BRCA2:none": 184
+ }
+}

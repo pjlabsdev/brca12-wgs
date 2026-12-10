@@ -1,0 +1,8 @@
+# written by brca12-validate collect; region gene_loci
+sample	snv_tp	snv_fn	snv_fp	indel_tp	indel_fn	indel_fp	exon_errors	runtime_s
+HG003	263	0	1	46	1	1		
+HG004	86	0	2	21	0	2		
+HG005	255	0	0	32	0	0		
+HG006	253	0	0	45	1	1		
+HG007	117	0	0	19	2	1		
+all	974	0	3	163	4	5		
