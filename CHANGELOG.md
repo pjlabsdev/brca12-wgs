@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Caller faster, output byte-identical: the candidate clusters of a region are called in parallel
+  (rayon, all cores; `RAYON_NUM_THREADS` limits them) and put back in order, and the pair-HMM keeps
+  its left neighbours in registers and walks fixed-length slices (the same operations in the same
+  order). All call VCFs of the 38 development HPRC genomes are identical to before, and one thread
+  gives the same as four. Small-variant step on the reads over both genes, 5 development HPRC
+  genomes x 3 rounds alternating with GATK HaplotypeCaller 4.6.1.0 on the same machine (4 threads
+  each, median of 15 runs): wall 5.0 s against 6.1 s, CPU 18.6 s against 19.1 s
+  (`validation/results/call_time_2.0.tsv`). Before, one cluster after the other: 31 s wall for
+  HG00438; with the parallel clusters alone 8.1 s wall and 30.4 s CPU, slower than GATK.
 - Caller: filter `SB` for heterozygous SNVs whose alt reads lie on one strand (SOR > 3) and make up
   less than 30 % of the reads. These are strand-specific sequencing errors, mostly G>T / C>A right
   next to a poly-A/T run. 38 HPRC genomes (1000 Genomes NYGC 30x, truth HPRC v2.0, development
