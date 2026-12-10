@@ -16,7 +16,7 @@ release packages.
 | `BRCA12_LANG` | `de` or `en` for the start file and the result page |
 | `BRCA12_WGS_REF` | the reference FASTA without asking |
 | `BRCA12_WGS_LANG` | set by the start file for the result page |
-| `BRCA12_NO_UPDATE` | `1`: no check for a newer release at the start |
+| `BRCA12_NO_UPDATE` | `1`: no check for a newer release at the start (start file and program, see [update](update.md)) |
 | `BRCA12_UPDATE_URL` | address of the release information (tests) |
 | `BRCA12_STALL` | seconds the input or reference may be unreachable before the run is stopped (default 120) |
 | `BRCA12_RESTARTS` | restarts after the disk is back (default 3) |
