@@ -121,7 +121,7 @@ validation (last row).
 |---|---|---|
 | Data types | WGS, exome, hybrid-capture panels and amplicon panels (`--assay`), paired or single-end, Illumina or Ion Torrent | amplicon panels (MiSeq) |
 | Input | FASTQ, BAM or CRAM | FASTQ |
-| Reference | GRCh38 (checked from contig lengths); GRCh37 position given for every small variant | hg19 |
+| Reference | GRCh38 built in, no reference genome needed; GRCh37 BAM/CRAM lifted to GRCh38 while read; GRCh37 position given for every small variant | hg19 |
 | Primer removal | `samtools ampliconclip` with a primer BED, share of clipped reads reported | cutPrimers, share of trimmed reads reported |
 | Duplicates | marked (not for amplicons) | not marked |
 | SNVs/indels | GATK 4 HaplotypeCaller or DeepVariant | Pisces (default), GATK 3 UnifiedGenotyper or FreeBayes, GATK 3 realignment/BQSR |

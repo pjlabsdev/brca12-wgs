@@ -4,7 +4,7 @@
 
 - Update in the program itself: `brca12-wgs update` downloads the newest release of this system from GitHub and replaces the program files in its folder (the reference and the results stay); `brca12-wgs update --check` only looks (exit code 10 = newer release). At the start of a run in a terminal the program asks (3 s at most, `[y/N]`) and after the update runs the same command again with the new version; without a terminal nothing is asked and nothing goes to the network. `BRCA12_NO_UPDATE=1` switches the check off. Before, only the start file could update. Manual page `docs/manual/update.md`. The result files are unchanged.
 - No reference genome needed, for BAM, CRAM and FASTQ: the part of GRCh38 (hs38d1) the analysis
-  reads is built into the program (`assets/grch38_brca12.pack.gz`, 727 KB: gene regions +/- 250 kb
+  reads is built into the program (`assets/grch38_brca12.pack.gz`: gene regions +/- 250 kb
   with 10 kb more, the decoy loci of the FASTQ path, 282 windows with 2.47 Mb of sequence, which
   31-mers of these windows occur once in the whole genome, and names, lengths and MD5 of all 2580
   contigs). `--reference` stays possible and gives the same result: all result files of the 7 GIAB
@@ -16,6 +16,13 @@
   the chromosome-wide depth baseline. A BAM or CRAM of another assembly is refused (BW-E019). The
   start files no longer ask for a reference; the MCP tool `run_start` takes `reference` as optional.
   New command `brca12-wgs build-refpack GRCh38.fa OUT.pack.gz` builds the pack (40 s).
+- GRCh37 BAM and CRAM (hs37d5, hg19): the reads are lifted to GRCh38 while they are read (ungapped
+  blocks of the UCSC chain hg38ToHg19 on chr13 and chr17, built into the pack); a read across a block
+  border is left out and counted. Results, page and log name the input assembly (`input.assembly`,
+  `input.lift`). A GRCh37 CRAM is read without FASTA too (hs37d5 windows and the hs37d5/hg19 contig
+  tables with MD5 in the pack, 1.29 MB in all). Limit: to the right of BRCA1 GRCh38 has about 75 kb
+  that GRCh37 lacks, so the search for large deletions there sees fewer reads. `BRCA12_LIFT37=0`
+  refuses GRCh37 as before.
 
 ## 2.0.0 (2026-12-10)
 

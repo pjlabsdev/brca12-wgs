@@ -1,6 +1,7 @@
 # Built-in reference
 
     brca12-wgs build-refpack GRCh38.fa OUT.pack.gz [--regions BED]
+        [--grch37 hs37d5.fa --hg19 hg19.fa --chain hg38ToHg19.over.chain.gz]
 
 BAM and FASTQ need no reference genome: the program carries the part of GRCh38 it reads, built by
 this command from a GRCh38 FASTA with `.fai` (hs38d1, the reference of the validation) into
@@ -18,6 +19,10 @@ The pack holds:
   is read without FASTA; 282 windows, 2.47 Mb;
 - one bit per position of these windows: whether the 31-mer starting there occurs once in the whole
   reference (the read filter of the FASTQ path);
+- for GRCh37 input ([lifted to GRCh38](run.md)): the ungapped + strand blocks of the UCSC chain
+  hg38ToHg19 on chr13 and chr17, the contig tables of hs37d5 and hg19 with length and MD5, and the
+  hs37d5 sequence of the GRCh37 windows (the GRCh38 windows on chr13/chr17 lifted, 10 kb more), for
+  reading a GRCh37 CRAM without FASTA;
 - the decoy loci per FASTQ target set (default and `BRCA12_SV_FLANK=0`), keyed by a checksum of the
   target 31-mers.
 

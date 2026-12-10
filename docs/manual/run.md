@@ -13,7 +13,20 @@ is still accepted and gives the same result, byte for byte. A CRAM file is read 
 part: its header must be GRCh38 (length and M5 of every known contig, else BW-E019), every block
 inside the built-in part is checked by its MD5, and a read whose bases would come from outside it
 stops the run (BW-E017); only the chromosome-wide depth baseline counts such reads, without their
-bases. A BAM aligned to another assembly (chr13 or chr17 of another length) is refused (BW-E019).
+bases. A BAM or CRAM of another assembly than GRCh38 or GRCh37 is refused (BW-E019).
+
+**GRCh37 input** (hs37d5 with `17`, hg19 with `chr17`, recognised by the lengths of chr13 and chr17)
+is lifted to GRCh38 while it is read, and the whole analysis runs on GRCh38: the program holds the
+ungapped blocks of the UCSC chain hg38ToHg19 on chr13 and chr17 (3246 blocks). A read inside one block
+moves by the offset of that block (its CIGAR stays valid), and so do its mate and SA positions; a read
+across a block border is left out and counted (run log, `input.lift` in PREFIX.json). The result page
+and PREFIX.json name the input assembly. Both genes lie each inside one block (BRCA1 +1,847,983 bp,
+BRCA2 -574,137 bp), so the genes, exons and calling regions are lifted whole. **Limit:** to the right
+of BRCA1 (GRCh38 chr17:43.22-43.30 Mb) GRCh38 has about 75 kb of sequence GRCh37 lacks, and several
+small gaps; there the search for large deletions from read pairs and split reads (gene +/- 250 kb)
+sees no reads or only pieces for GRCh37 input. A CRAM file on GRCh37 is read with the built-in GRCh37
+windows (header checked against hs37d5 and hg19, length and M5). FASTQ input does not depend on any
+assembly. `BRCA12_LIFT37=0` refuses GRCh37 input as before.
 
 - **FASTQ:** the reads of the gene regions and of the exon copy-number control windows are found by
   genome-unique 31-mers and aligned inside the program (own aligner, from hla-wgs) to
