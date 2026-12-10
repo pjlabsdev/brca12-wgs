@@ -94,7 +94,7 @@ two lines). All calls are listed, also those that did not pass the filters (colu
 | `gene` | BRCA1 or BRCA2 |
 | `chrom`, `pos`, `ref`, `alt` | the allele as in a VCF (GRCh38, 1-based, left-aligned, full REF and ALT sequences) |
 | `genotype`, `zygosity` | `0/1` heterozygous, `1/1` homozygous, `1/2` two different alleles |
-| `filter` | `PASS`, or `QD` (QUAL / alt reads < 2), `FS` (strand bias, Fisher > 60 SNV / > 200 indel) |
+| `filter` | `PASS`, or `QD` (QUAL / alt reads < 2), `FS` (strand bias, Fisher > 60 SNV / > 200 indel), `SB` (heterozygous SNV whose alt reads lie on one strand, SOR > 3, and make up less than 30 % of the reads; off with `BRCA12_SNV_SB=0`) |
 | `qual`, `gq` | variant quality (phred probability that there is no variant) and genotype quality |
 | `depth`, `ref_reads`, `alt_reads`, `allele_fraction` | reads over the site and the reads assigned to REF and ALT |
 | `hgvs_c` | HGVS c. on the MANE Select transcript (NM_007294.4, NM_000059.4), 3'-shifted |

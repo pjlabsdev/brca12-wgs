@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Caller: filter `SB` for heterozygous SNVs whose alt reads lie on one strand (SOR > 3) and make up
+  less than 30 % of the reads. These are strand-specific sequencing errors, mostly G>T / C>A right
+  next to a poly-A/T run. 38 HPRC genomes (1000 Genomes NYGC 30x, truth HPRC v2.0, development
+  set): false SNVs in the gene loci 69 -> 29 (GATK HaplotypeCaller on the same reads: 26), true SNVs
+  7,411 unchanged, indels unchanged. GIAB NovaSeq HG003-HG007 (check set) unchanged. Found by the
+  unseen measurement of 2.0 (184 HPRC release 2 genomes: 304 false SNVs against 151 of GATK).
+  A ClinVar pathogenic SNV with `SB` becomes `candidate`, never dropped. `BRCA12_SNV_SB=0`: output
+  byte-identical to before (checked on 2 genomes).
 - Large deletions: deletions are now searched from discordant read pairs and split reads in 250 kb
   around each gene (up to 600 kb long), and from FASTQ these windows are aligned as well; an event
   is named after the gene it overlaps. Before, only the gene region was read, so a deletion of the

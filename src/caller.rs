@@ -19,7 +19,8 @@
 //!    scored with GATK's priors (heterozygosity 0.001 SNV, 1.25e-4 indel). QUAL = phred
 //!    P(0/0 | reads); called when QUAL >= 30 and the best genotype is not 0/0; two different alleles
 //!    at one site give one record with genotype 1/2.
-//! 6. Filters as GATK hard filters: QD < 2, FS > 60 (SNV) / > 200 (indel); SOR only reported.
+//! 6. Filters as GATK hard filters: QD < 2, FS > 60 (SNV) / > 200 (indel); SB: heterozygous SNV
+//!    with SOR > 3 and alt reads < 30 % (strand-specific error next to poly-A/T runs).
 use crate::assemble;
 use crate::reads::{self, Op, Read};
 use std::collections::HashMap;
@@ -521,6 +522,12 @@ fn overlaps(a: &Allele, b: &Allele) -> bool {
 /// Call variants in [start, end) (0-based) of `chrom`: candidates are grouped into clusters (gaps
 /// <= 10 bp); every read is aligned (pair-HMM) against the reference and the candidate haplotypes of
 /// its cluster; the best diploid pair of haplotypes gives the genotypes.
+/// filter SB: alt reads on one strand (SOR > 3) and below 30 % of the reads
+fn strand_error(sor: f64, ref_reads: u32, alt_reads: u32) -> bool {
+    sor > 3.0 && (alt_reads as f64) < 0.3 * (ref_reads + alt_reads) as f64
+}
+
+static SNV_SB: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_SNV_SB").as_deref() != Ok("0"));
 static MISMAP: std::sync::LazyLock<f64> = std::sync::LazyLock::new(|| std::env::var("BRCA12_MISMAP").ok().and_then(|v| v.parse().ok()).unwrap_or(5.0));
 
 pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u64, p: &Params) -> io::Result<Vec<Call>> {
@@ -946,7 +953,16 @@ pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u6
             if (!indel && fs > 60.0) || (indel && fs > 200.0) {
                 filters.push("FS");
             }
-            // SOR is reported but not used as a filter on its own: it removed real SNVs in HG001
+            // SOR is not used as a filter on its own: it removed real SNVs in HG001. Together with a
+            // low allele fraction it is: a heterozygous SNV whose alt reads lie on one strand (SOR > 3)
+            // and make up less than 30 % of the reads is a strand-specific sequencing error, mostly
+            // G>T / C>A right next to a poly-A/T run. 38 HPRC genomes (1000 Genomes NYGC 30x, truth
+            // HPRC v2.0): 40 of 69 false SNVs filtered, no true SNV lost (SOR > 3 alone: 47 and 17;
+            // allele fraction < 0.35: 45 and 2). BRCA12_SNV_SB=0 switches it off.
+            let het = records.iter().all(|r| r.2 .0 != r.2 .1);
+            if !indel && het && *SNV_SB && strand_error(so, adr, ada) {
+                filters.push("SB");
+            }
             for (allele, alts, gt) in records {
                 calls.push(Call {
                     chrom: chrom.to_string(),
@@ -985,6 +1001,9 @@ pub fn write_vcf(path: &str, sample: &str, contigs: &[(String, u64)], calls: &[C
     writeln!(f, "##INFO=<ID=SOR,Number=1,Type=Float,Description=\"Strand odds ratio (GATK)\">")?;
     writeln!(f, "##FILTER=<ID=QD,Description=\"QUAL / alt reads < 2\">")?;
     writeln!(f, "##FILTER=<ID=FS,Description=\"FS > 60 (SNV) or > 200 (indel)\">")?;
+    if *SNV_SB {
+        writeln!(f, "##FILTER=<ID=SB,Description=\"heterozygous SNV with SOR > 3 and alt reads < 30 %\">")?;
+    }
     writeln!(f, "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample}")?;
     for c in calls {
         let alt = match &c.alt2 {
@@ -999,6 +1018,23 @@ pub fn write_vcf(path: &str, sample: &str, contigs: &[(String, u64)], calls: &[C
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod strand_error_tests {
+    use super::*;
+
+    #[test]
+    fn one_strand_low_fraction_snv_is_filtered() {
+        // HG00733 chr17:43067274 G>T: 7 alt reads all forward, 31 reference reads on both strands
+        let so = sor(15, 16, 7, 0);
+        assert!(so > 3.0);
+        assert!(strand_error(so, 31, 7));
+        // the same strand split at a heterozygous fraction stays
+        assert!(!strand_error(so, 20, 18));
+        // balanced strands stay
+        assert!(!strand_error(sor(15, 16, 4, 3), 31, 7));
+    }
 }
 
 #[cfg(test)]
