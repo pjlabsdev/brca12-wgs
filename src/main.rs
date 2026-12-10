@@ -21,6 +21,9 @@ mod report;
 mod runlog;
 mod sv;
 mod util;
+mod update;
+
+const TOOL: update::Tool = update::Tool { name: "brca12-wgs", package: "brca12-wgs-2", repo: "pjlabsdev/brca12-wgs", no_update: "BRCA12_NO_UPDATE", lang: "BRCA12_LANG", version: env!("CARGO_PKG_VERSION") };
 
 use std::io::{self, BufRead};
 
@@ -44,6 +47,8 @@ usage:
       MCP server over stdio for Claude and other agents: start runs, read status, results and log
   brca12-wgs diag PREFIX
       PREFIX.diag.tar with the run log and the program version (no reads, no results) for a bug report
+  brca12-wgs update [--check]
+      newer release from GitHub into the folder of this program (--check: only look, exit code 10 = newer)
   brca12-wgs coverage <BAM|CRAM> [--reference REF.fa] [--exons EXONS.bed] [--min-mapq 20]
       exon depth like mosdepth (MAPQ filter, flags 0x704 skipped, mate overlap once):
       name, mean depth and bases >= 10/20/30x per exon, tab-separated on stdout
@@ -206,6 +211,8 @@ fn preflight(inputs: &[&str], reference: Option<&str>, out: &str) {
 }
 
 fn cmd_run(args: &[String]) -> io::Result<()> {
+    // in a terminal: offer a newer release before the run (BRCA12_NO_UPDATE=1 switches it off)
+    update::on_start(&TOOL);
     let pos: Vec<&String> = {
         let mut v = vec![];
         let mut i = 0;
@@ -437,6 +444,11 @@ fn main() {
         }
         Some("diag") => {
             runlog::diag(&args[1..]);
+            Ok(())
+        }
+        // newer release from GitHub into the folder of this program (--check: only look)
+        Some("update") => {
+            update::run(&TOOL, &args[1..]);
             Ok(())
         }
         Some("--version") | Some("-V") => {
