@@ -1,0 +1,12 @@
+# brca12-wgs 2.0 on the 1000 Genomes carriers of pathogenic BRCA1/BRCA2 variants (carriers_2_0.py)
+sample	gene	hgvs_c	result	genotype	named	named_as_expected	other_gene	gatk	gatk_pass
+HG02164	BRCA1	c.34C>T	pathogenic	heterozygous	NM_007294.4:c.34C>T NP_009225.1:p.Gln12Ter	yes	none	0/1, PASS	yes
+HG03929	BRCA1	c.3403C>T	pathogenic	heterozygous	NM_007294.4:c.3403C>T NP_009225.1:p.Gln1135Ter	yes	none	0/1, PASS	yes
+HG00365	BRCA1	c.4357+1G>A	pathogenic	heterozygous	NM_007294.4:c.4357+1G>A	yes	none	0/1, PASS	yes
+NA19397	BRCA2	c.2279_2283del	pathogenic	heterozygous	NM_000059.4:c.2279_2283del NP_000050.3:p.Leu760Ter	yes	none	0/1, VQSRTrancheINDEL99.00to100.00	no
+HG02274	BRCA2	c.5146_5149del	pathogenic	heterozygous	NM_000059.4:c.5146_5149del NP_000050.3:p.Tyr1716LysfsTer8	yes	none	0/1, PASS	yes
+NA19130	BRCA2	c.5241_5242insTA	pathogenic	heterozygous	NM_000059.4:c.5241_5242insTA NP_000050.3:p.Ser1748Ter	yes	none	0/1, PASS	yes
+NA19132	BRCA2	c.5241_5242insTA	pathogenic	heterozygous	NM_000059.4:c.5241_5242insTA NP_000050.3:p.Ser1748Ter	yes	none	0/1, PASS	yes
+HG01377	BRCA2	c.7063G>T	pathogenic	heterozygous	NM_000059.4:c.7063G>T NP_000050.3:p.Glu2355Ter	yes	none	0/1, PASS	yes
+HG00611	BRCA2	c.7697dup	pathogenic	heterozygous	NM_000059.4:c.7697dup NP_000050.3:p.Asp2566GlufsTer5	yes	none	0/1, PASS	yes
+HG00612	BRCA2	c.7697dup	pathogenic	heterozygous	NM_000059.4:c.7697dup NP_000050.3:p.Asp2566GlufsTer5	yes	none	0/1, PASS	yes

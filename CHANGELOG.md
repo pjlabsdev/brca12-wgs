@@ -11,6 +11,14 @@
   each, median of 15 runs): wall 5.0 s against 6.1 s, CPU 18.6 s against 19.1 s
   (`validation/results/call_time_2.0.tsv`). Before, one cluster after the other: 31 s wall for
   HG00438; with the parallel clusters alone 8.1 s wall and 30.4 s CPU, slower than GATK.
+- Validation results for the report of 2.0: the ten 1000 Genomes carriers of pathogenic variants
+  with the release candidate (`validation/pathogenic/results/carriers_2.0.tsv`, from the NYGC CRAMs
+  over both genes +/- 250 kb): all ten `pathogenic` with the expected HGVS name, the other gene
+  `none`; the GATK call set has the 5 bp deletion of NA19397 only as VQSR-filtered. The filter SB
+  measurement as tables of `brca12-validate collect` (`validation/snv_strand`), every unmatched
+  exon record of the unseen measurement (`validation/unseen_2_0/results/exon_errors.tsv`) and the
+  single run times of the large-deletion timing on the Mac
+  (`validation/large_deletions/runtime_hg001.tsv`, taken with other load on the Mac).
 - Caller: filter `SB` for heterozygous SNVs whose alt reads lie on one strand (SOR > 3) and make up
   less than 30 % of the reads. These are strand-specific sequencing errors, mostly G>T / C>A right
   next to a poly-A/T run. 38 HPRC genomes (1000 Genomes NYGC 30x, truth HPRC v2.0, development

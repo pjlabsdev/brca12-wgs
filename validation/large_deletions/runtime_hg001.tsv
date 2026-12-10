@@ -1,0 +1,12 @@
+# HG001 NovaSeq PCR-free 30x paired FASTQ, whole analysis, Mac M5, 9 December 2026; alternating order
+# main = 183b2cd, large-deletions = the code merged in 9073396; command: /usr/bin/time -l nice -n 10
+# brca12-wgs R1.fastq.gz R2.fastq.gz OUT --reference hs38d1.fa --threads 6
+# load_before_1m: 1-minute load average before the run (other processes of the Mac were running, so
+# these times carry that load and are only compared with each other)
+run	version	wall_s	cpu_user_s	cpu_sys_s	rss_mb	load_before_1m
+1	main	554.84	1915.19	37.32	703	5.15
+1	large-deletions	505.06	1134.79	30.47	749	7.98
+2	main	516.69	1822.51	34.19	542	6.58
+2	large-deletions	530.10	1132.13	31.39	759	7.25
+3	main	454.02	1659.94	30.60	499	5.23
+3	large-deletions	483.39	1099.35	29.88	760	5.23
