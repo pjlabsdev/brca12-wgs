@@ -1,0 +1,9 @@
+sample	event	main_BRCA1	main_BRCA2	main_sv	large_deletions_BRCA1	large_deletions_BRCA2	large_deletions_sv
+NEG	none	none	none	-	none	none	-
+B1_WHOLE	BRCA1 deletion chr17:43035001-43180000 (145 kb, whole gene)	not_assessable	none	-	candidate	none	BRCA1 deletion (read pairs, split reads) 43035001-43180000 candidate
+B2_WHOLE	BRCA2 deletion chr13:32305001-32410000 (105 kb, whole gene)	none	not_assessable	-	none	candidate	BRCA2 deletion (read pairs, split reads) 32305001-32410000 candidate
+B1_EX1_2	BRCA1 deletion chr17:43116501-43127500 (11 kb, exons 1-2 and promoter)	candidate	none	BRCA1 deletion (read pairs, split reads) 43116501-43127500 candidate	candidate	none	BRCA1 deletion (read pairs, split reads) 43116501-43127500 candidate
+B1_EX3_17	BRCA1 deletion chr17:43070001-43110000 (40 kb)	candidate	none	BRCA1 deletion (read pairs, split reads) 43070071-43110000 candidate	candidate	none	BRCA1 deletion (read pairs, split reads) 43070071-43110000 candidate
+B2_EX14_16	BRCA2 deletion chr13:32352001-32360500 (8.5 kb, exons 14-16)	none	candidate	BRCA2 deletion (read pairs, split reads) 32352001-32360500 candidate	none	candidate	BRCA2 deletion (read pairs, split reads) 32352001-32360500 candidate
+B1_DUP12	BRCA1 tandem duplication chr17:43091001-43097000 (6 kb, exon 12)	candidate	none	BRCA1 tandem duplication (outward read pairs) 43091001-43097045 candidate	candidate	none	BRCA1 tandem duplication (outward read pairs) 43091001-43097045 candidate
+B1_400K	BRCA1 deletion chr17:42950001-43350000 (400 kb)	not_assessable	none	-	candidate	none	BRCA1 deletion (read pairs, split reads) 42950003-43349998 candidate

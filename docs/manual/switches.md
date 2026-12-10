@@ -27,6 +27,7 @@ again. After the change is confirmed on unseen data, the switch is removed in th
 | `BRCA12_DIAG` | on | `0`: no single-diagonal alignment in tandem repeats |
 | `BRCA12_MISMAP` | 5.0 | log10 a read can argue for one allele over another; `0` turns the cap off |
 | `BRCA12_STUTTER_CAP` | 2.0 | log10 a read can argue against an indel allele in a repeat tract of 10 bp or more |
+| `BRCA12_SV_FLANK` | 250000 | bp around each gene in which deletions and inversions are searched from read pairs and split reads (also aligned from FASTQ); `0`: only the gene region (gene +/- 2 kb from FASTQ) |
 | `BRCA12_CNV_GATE` | on | `0`: exon copy number without the GC gate |
 
 ## Debugging and tests

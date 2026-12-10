@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Large deletions: deletions are now searched from discordant read pairs and split reads in 250 kb
+  around each gene (up to 600 kb long), and from FASTQ these windows are aligned as well; an event
+  is named after the gene it overlaps. Before, only the gene region was read, so a deletion of the
+  whole gene (both breakpoints outside) gave only "not assessable" (halved depth). Simulated
+  heterozygous events (30x, two haplotypes from GRCh38): found 7 of 7 instead of 4 of 7 (whole
+  BRCA1 145 kb, whole BRCA2 105 kb and 400 kb around BRCA1 now as candidates with exact
+  breakpoints), the sample without an event stays without a finding. GIAB NovaSeq 30x HG001-HG007
+  (hs38d1): gene results unchanged, no new structural-variant finding, small variants equal or
+  better (SNV false positives HG003 2 to 1, HG006 5 to 4). Inversions are still searched only inside
+  the genes (in the wider window segmental duplications gave a false inversion over BRCA1 in HG001).
+  `BRCA12_SV_FLANK=0` restores the gene region alone (output byte-identical to before, HG001 30x).
+  Run time HG001 30x FASTQ (median of three alternating runs on the Mac): 505 s against 517 s,
+  CPU time 1132 s against 1822 s; peak memory about 760 MB (before 500-700 MB). Validation in
+  `validation/large_deletions`.
 - Application note in the section order of the other PJ Labs software reports (Cell Reports Medicine): Introduction, Results (2.1 design of the pipeline with Table 1, 2.2 to 2.11 the validation), a new Discussion that names the comparison with BRCA-analyzer (Table 7), Limitations of the study, Methods (the former implementation sections, now 5.1 to 5.6), Resource availability with lead contact, materials and data and code availability, Declaration of interests. Every section reference in the text follows the new numbers; figures and tables keep their numbers and order. 14 pages instead of 13. No number changes.
 - Application note, figures: lettering of at least 6 pt in print (it was 3.6 to 6 pt); gold, grey and black as in the other PJ Labs reports, nothing told apart by red against green; no frame around a figure; captions as "Figure n: Title." and "Table n:"; panels A, B, C. Figure 1 has straight arrows only, names Delly or Manta and the outputs HTML, Markdown, Excel and JSON; Tables 1 and 7 no longer list a PDF output, and Table 1 names Delly 1.3.3 as the default. Figure 2 places the variant names so that none lies over a line or another name. Figures 3 and 7 have an axis line; figure 7 leaves the counts to Table 5. Figures 2, 3 and 5 stand where they fill the page (13 pages instead of 14). No number changes.
 - `brca12-validate` (Rust, second program of the repository) is the source of the validation
