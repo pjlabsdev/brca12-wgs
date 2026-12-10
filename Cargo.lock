@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "brca12-wgs"
-version = "2.0.0-dev"
+version = "2.0.0"
 dependencies = [
  "ahash",
  "flate2",

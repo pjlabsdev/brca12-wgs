@@ -1,0 +1,8 @@
+# written by brca12-validate collect; region exons_pm20
+sample	snv_tp	snv_fn	snv_fp	indel_tp	indel_fn	indel_fp	exon_errors	runtime_s
+HG003	20	0	0	2	0	0		
+HG004	11	0	0	1	0	0		
+HG005	22	0	0	1	0	0		
+HG006	22	0	0	2	0	0		
+HG007	13	0	0	0	0	0		
+all	88	0	0	6	0	0		

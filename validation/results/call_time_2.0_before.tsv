@@ -1,0 +1,4 @@
+# small-variant step on the reads over both genes, 5 development HPRC genomes x 3 rounds, alternating, no other load
+tool	version	threads	samples	runs	wall_s_median	cpu_s_median
+brca12	2.0 release candidate, clusters in parallel, before the pair-HMM change	4 (rayon)	5	15	8.05	30.38
+gatk	4.6.1.0	4 (--native-pair-hmm-threads 4)	5	15	6.08	19.46

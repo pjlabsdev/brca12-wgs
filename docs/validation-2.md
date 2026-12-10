@@ -1,4 +1,11 @@
-# Validation of brca12-wgs 2.0 (in development)
+# Validation of brca12-wgs 2.0
+
+
+The validation of the release (unseen measurement on 184 HPRC release 2 genomes next to GATK
+HaplotypeCaller, carriers, filter SB, run time) is in the software report
+[docs/paper/brca12-wgs-report.pdf](paper/brca12-wgs-report.pdf) and in `validation/unseen_2_0`,
+`validation/snv_strand`, `validation/pathogenic/results/carriers_2.0.tsv` and
+`validation/results/call_time_2.0.tsv`. The tables below are the development measurements.
 
 Small variants from the program's own caller (no GATK), compared with RTG vcfeval in the gene loci
 and in the coding exons +/- 20 bp, against the same data and truth sets as the 1.1 pipeline (GATK

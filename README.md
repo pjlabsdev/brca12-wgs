@@ -2,26 +2,112 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24173638.svg)](https://doi.org/10.5281/zenodo.24173638)
 
-**BRCA1/BRCA2 germline analysis from whole-genome sequencing, GRCh38 only.**
-One Nextflow pipeline from FASTQ (or an existing BAM/CRAM) to a readable report: SNVs and small
-indels, copy-number changes, structural variants, ClinVar, ACMG/AMP hints and exon-level coverage
-with uncertain regions flagged.
+**BRCA1/BRCA2 germline analysis from whole-genome sequencing, GRCh38 only, in one Rust program.**
+From paired FASTQ, BAM or CRAM to a result per gene: SNVs and small indels, structural variants,
+exon copy number and exon coverage, HGVS names on the MANE Select transcripts with ClinVar and
+gnomAD, uncertain regions flagged. No external tool at run time; macOS, Linux and Windows.
 
 > **Research use only (RUO).** Results must not be interpreted medically without clinically
 > validated confirmation (accredited laboratory, e.g. Sanger sequencing or MLPA). ACMG/AMP entries
 > are automated hints on individual criteria, never a classification. An unremarkable result does
 > not rule out a hereditary BRCA1/BRCA2 predisposition.
 
-Latest release: 1.1.0 (22 November 2026), with start packages for macOS, Linux and Windows. This
-page describes the pipeline as it is on `main` (1.1.1, not released yet); what changed since the
-release is in [CHANGELOG.md](CHANGELOG.md). Software report:
-[PDF](docs/paper/brca12-wgs-application-note.pdf),
-[HTML](docs/paper/brca12-wgs-application-note.html). Research page with the report as full text
-(German and English): [pjlabs.dev/forschung/brca12-wgs](https://pjlabs.dev/forschung/brca12-wgs).
-The next version, one Rust program without external tools, is being built on `main` as well; see
-[brca12-wgs 2.0](#brca12-wgs-20-in-development) below.
+Version 2.0.0 (10 December 2026). Software report:
+[PDF](docs/paper/brca12-wgs-report.pdf), [HTML](docs/paper/brca12-wgs-report.html). How it works,
+step by step: [docs/ablauf.html](docs/ablauf.html) (German; open in a browser). Changes:
+[CHANGELOG.md](CHANGELOG.md). Research page: [pjlabs.dev/forschung/brca12-wgs](https://pjlabs.dev/forschung/brca12-wgs).
+Version 1.x, the Nextflow pipeline with exome, panel and amplicon support, stays in this repository
+([below](#version-1x-nextflow-pipeline)).
 
-## Comparison with BRCA-analyzer
+## Start
+
+Each release carries `brca12-wgs-2-macos.zip`, `brca12-wgs-2-linux-x86_64.zip` and
+`brca12-wgs-2-windows-x86_64.zip`, always also at
+`https://github.com/pjlabsdev/brca12-wgs/releases/latest/download/<name>`. Unpack, then start
+`brca12-wgs-start.command` (macOS, Linux) or `brca12-wgs-start.bat` (Windows). On the first start drag
+the GRCh38 FASTA (with `.fai`) into the window, then a BAM, CRAM or the two FASTQ files. Results go
+to `Downloads/brca12-wgs-<sample>`. Nothing is uploaded. By hand:
+
+```bash
+brca12-wgs sample.cram out/sample --reference GRCh38.fa
+brca12-wgs R1.fastq.gz R2.fastq.gz out/sample --reference GRCh38.fa --threads 8
+brca12-wgs call sample.bam calls.vcf --reference GRCh38.fa      # small variants only
+```
+
+From source: `cargo build --release`. Manual: [docs/manual](docs/manual/README.md);
+output files and schema `genome.brca12.v2`: [docs/output-2.md](docs/output-2.md).
+
+## What it does
+
+| Step | brca12-wgs 2.0 | Replaces (1.x) |
+|---|---|---|
+| Read selection, alignment (FASTQ) | genome-unique 31-mers of the genes ±250 kb and control windows; own aligner with paralogous decoys | BWA-MEM, samtools |
+| Small variants | own caller: candidates from alignments and local assembly, pair-HMM, diploid genotypes, filters QD, FS, SB | GATK HaplotypeCaller |
+| Structural variants | read pairs and split reads within 250 kb of each gene; Alu and tandem-copy signatures; known founder alleles | Manta or Delly |
+| Exon copy number | exon depth against 80 1000 Genomes 30x genomes, hidden Markov model, GC gate | CNVkit |
+| Coverage, read QC | per exon, MAPQ ≥ 20, uncertain intervals; samtools-stats fields | mosdepth, samtools |
+| Annotation | HGVS c./p. on MANE Select, ClinVar and gnomAD bundled | Ensembl VEP |
+| Result | per gene: none, candidate, pathogenic or not assessable; HTML (German/English), TSV, JSON, report part for Genome | Python report |
+
+Every run writes a log with each step and each automatic decision (`PREFIX.log.txt`,
+`genome.log.v1`); `brca12-wgs mcp` is an MCP server for agents; every change of behaviour has a
+switch `BRCA12_*=0` ([switches](docs/manual/switches.md)).
+
+## Validation
+
+Every number comes from `brca12-validate`, the second program of the repository
+([manual](docs/manual/validate.md)); data lists and commands are in `validation/`.
+
+**Unseen genomes.** 2.0 was frozen (main 9073396) and run once on 184 HPRC release 2 genomes that
+were not used during development (1000 Genomes 30x reads, assembly-based truth), next to the GATK
+HaplotypeCaller calls of the same reads ([validation/unseen_2_0](validation/unseen_2_0/README.md)).
+Found / missed / false:
+
+| Region | Type | 2.0 | GATK HaplotypeCaller |
+|---|---|---|---|
+| Exons ±20 bp | SNV | 2,936 / 1 / 8 | 2,934 / 3 / 1 |
+| Exons ±20 bp | indel | 284 / 16 / 21 | 287 / 13 / 16 |
+| Gene loci | SNV | 38,032 / 234 / 304 | 38,015 / 251 / 151 |
+| Gene loci | indel | 11,935 / 1,132 / 767 | 11,978 / 1,089 / 878 |
+
+Most exon indel errors of both lie in one poly-T run of the BRCA1 3′ UTR. The surplus of false SNVs
+led to the filter SB (one-strand, low-fraction SNVs), added after this measurement: on 38
+development HPRC genomes false SNVs 69 → 29 (GATK 26) with no true call lost
+([validation/snv_strand](validation/snv_strand/README.md)); it has not been measured on unseen data
+yet.
+
+**Carriers.** All 10 carriers of pathogenic BRCA1/BRCA2 variants in the 1000 Genomes 30x data are
+reported as pathogenic with the expected HGVS name
+([carriers_2.0.tsv](validation/pathogenic/results/carriers_2.0.tsv)).
+
+**From FASTQ.** GIAB NovaSeq 30x HG001-HG007 against GIAB v4.2.1, gene loci: SNVs 1,334 / 4 / 7,
+indels 235 / 1 / 2, no error in an exon ([giab_novaseq.tsv](validation/large_deletions/giab_novaseq.tsv)).
+
+**Large deletions.** Simulated heterozygous events at 30x: 7 of 7 found with breakpoints, including
+whole-gene deletions ([validation/large_deletions](validation/large_deletions/README.md)).
+
+**Run time.** Small-variant step on the same reads and machine, 4 threads, median of 15 runs: 5.0 s
+wall and 18.6 s CPU against 6.1 s and 19.1 s for GATK HaplotypeCaller 4.6.1.0
+([call_time_2.0.tsv](validation/results/call_time_2.0.tsv)).
+
+Development measurements: [docs/validation-2.md](docs/validation-2.md).
+
+## Limitations
+
+No clinical validation; the only real carriers have small variants, large events were simulated.
+Whole genomes only (exomes, panels, amplicons, single-end reads: version 1.x). Exon copy number is
+held back when depth depends strongly on GC content. Indel lengths in long homopolymers are
+uncertain in the reads and in the truth.
+
+# Version 1.x (Nextflow pipeline)
+
+Version 1.1.0 (22 November 2026) and the unreleased 1.1.1 on `main` are a Nextflow pipeline of
+external tools (BWA-MEM, GATK HaplotypeCaller or DeepVariant, Delly or Manta, CNVkit, Ensembl VEP,
+mosdepth) for WGS, exome, panel and amplicon data. Their report:
+[PDF](docs/paper/brca12-wgs-application-note.pdf), [HTML](docs/paper/brca12-wgs-application-note.html).
+The start packages of 1.x are the ZIPs of the 1.x releases.
+
+### Comparison with BRCA-analyzer
 
 [BRCA-analyzer](https://github.com/aakechin/BRCA-analyzer) (Kechin et al. 2018, last commit February
 2020) is the best-known open BRCA1/BRCA2 workflow. The table compares it, as described in its README
@@ -58,37 +144,7 @@ validation (last row).
 The last row cannot be matched with open data: it would need sequencing of characterised reference
 DNA (e.g. Coriell) or access to a clinical cohort.
 
-## brca12-wgs 2.0 (in development)
-
-`src/` holds the next version: one Rust program that does the whole analysis itself, from BAM, CRAM
-or paired whole-genome FASTQ to the result page, with its own aligner, caller, exon copy number,
-structural-variant module, HGVS names and annotation. It is not released, and the start packages
-still run the 1.1 pipeline. Output: [docs/output-2.md](docs/output-2.md) (schema
-`genome.brca12.v2`); measurements: [docs/validation-2.md](docs/validation-2.md) and the section
-"Unreleased" of [CHANGELOG.md](CHANGELOG.md); how it works, step by step:
-[docs/ablauf.html](docs/ablauf.html) (German; open the file in a browser).
-
-```bash
-cargo build --release
-./target/release/brca12-wgs sample.cram out/sample --reference GRCh38.fa
-./target/release/brca12-wgs R1.fastq.gz R2.fastq.gz out/sample --reference GRCh38.fa --threads 8
-```
-
-Small variants against the same data and truth as the 1.1 pipeline (GATK HaplotypeCaller), gene
-loci, found / false / missed:
-
-| | 2.0 SNVs | 1.1 SNVs | 2.0 indels | 1.1 indels |
-|---|---|---|---|---|
-| GIAB HG001, 30x | 269 / 1 / 0 | 269 / 1 / 0 | 49 / 0 / 0 | 48 / 1 / 1 |
-| 39 HPRC samples, assembly truth | 8048 / 110 / 47 | 8026 / 100 / 69 | 2520 / 388 / 792 | 2494 / 392 / 818 |
-
-In the coding exons ± 20 bp both versions find all 590 SNVs of the HPRC samples without a false
-call. Six known pathogenic carriers of the 1000 Genomes Project are found and named correctly. From
-whole-genome FASTQ (GIAB NovaSeq 30x, HG001 to HG007, whole GRCh38) the own aligner gives SNVs
-1334 found / 4 missed / 13 false, against 1333 / 5 / 44 with minimap2 in its place, at the same run
-time (HG001 557 s against 549 s).
-
-## Quick start
+### Quick start
 
 ```bash
 git clone https://github.com/pjlabsdev/brca12-wgs && cd brca12-wgs
@@ -116,7 +172,7 @@ tool at the pinned versions; VEP cache, reference and ClinVar are mounted from t
 `.fai`, `.dict` and the BWA index next to the FASTA. VEP needs an offline GRCh38 cache
 (`vep_install -a cf -s homo_sapiens -y GRCh38`). ClinVar: `clinvar.vcf.gz` + `.tbi` from NCBI (GRCh38).
 
-## Start packages (macOS, Linux, Windows)
+### Start packages (macOS, Linux, Windows)
 
 Every release carries three ZIPs, `brca12-wgs-macos.zip`, `brca12-wgs-linux.zip` and
 `brca12-wgs-windows.zip`; the latest is always at
@@ -148,7 +204,7 @@ cache, ClinVar VCF, the Nextflow program and the profile are asked once and kept
 - `BRCA12_DRYRUN=1` stops after the overview. `start/build_zips.sh` builds the three ZIPs from the
   committed state; a GitHub Action attaches them to every published release.
 
-## Several samples (batch) and Excel
+### Several samples (batch) and Excel
 
 Every run also writes `SAMPLE.xlsx` (overview with the research-use note, small variants with
 GRCh38/GRCh37 positions, HGVS, BIC names, ClinVar, ACMG/AMP hints and quality flags, CNV, SV, exon
@@ -170,7 +226,7 @@ is given when a variant has a low allele fraction (3 to 25 %) in one sample but 
 heterozygous or homozygous in another sample of the batch; the hint names the possible source. It is
 a reason to check (identity SNPs, repeated library), not a finding.
 
-## Exome, gene panels and amplicons
+### Exome, gene panels and amplicons
 
 `--assay exome|panel|amplicon` with `--targets_bed` (the capture or amplicon intervals; contigs with
 or without `chr`). Only targets that overlap BRCA1/BRCA2 are used.
@@ -198,7 +254,7 @@ or without `chr`). Only targets that overlap BRCA1/BRCA2 are used.
 - **Ion Torrent:** `--platform iontorrent` (single-end FASTQ with only `--reads_r1`). Indels are
   flagged as unreliable (homopolymer errors of the platform) and mosaic candidates are SNVs only.
 
-## Read QC and mosaic candidates
+### Read QC and mosaic candidates
 
 Every run writes `qc/read_qc.json` and a report section with reads, mapping, proper pairs,
 duplicates, MAPQ 0, insert size, error rate and base quality over the gene regions, with warnings
@@ -211,7 +267,7 @@ and that the germline caller did not report are listed as **mosaic candidates**,
 germline variants. They always need confirmation by an orthogonal method; detection depends on depth
 (see Validation).
 
-## What it does
+### What it does
 
 | Step | Tool | Output |
 |---|---|---|
@@ -238,14 +294,14 @@ chr13:32315077-32400268 (plus strand). Exons: MANE Select ENST00000357654 / NM_0
 BRCA1 also shows the legacy numbering without exon 4) and ENST00000380152 / NM_000059.4 (27 exons),
 generated from Ensembl with `bin/brca12_make_exons.py`.
 
-## Figures in the report
+### Figures in the report
 
 The HTML report shows two figures per gene: mean depth per exon with the 10x and minimum-depth lines
 (uncertain exons in orange) and the exon dosage relative to the chromosome median with the no-hint
 band 0.65 to 1.35, an MLPA-like view of possible exon losses or gains. Plain inline SVG, readable in
 print; dosage outliers are candidates, not CNV calls.
 
-## Read QC notes on platform and duplicates
+### Read QC notes on platform and duplicates
 
 The read QC recognises the sequencing platform from the read-name format and notes MGI/DNBSEQ
 reads (the pipeline is validated on Illumina data), a read group that names another platform than
@@ -254,7 +310,7 @@ the reads, and a BAM or CRAM without duplicate marking (no duplicate-marking ste
 FASTQ input is marked by the pipeline itself. A task killed by a signal (external disk dropping out)
 is run again up to `--signal_retries` times (default 2).
 
-## Result page and languages
+### Result page and languages
 
 The HTML report is one interactive file in English and German (switch at the top), built like the
 hla-wgs result page. The header gives sample, report number (a checksum over all results), input,
@@ -274,7 +330,7 @@ in both languages.
 There is no PDF step: the HTML page is the report. It works offline, and printing from the browser
 prints the open tab with all genes expanded, with page numbers.
 
-## Flagging uncertain results
+### Flagging uncertain results
 
 - Exon **uncertain** if mean depth < 20x, fewer than 95 % of bases ≥ 20x, or more than 10 % of reads
   with MAPQ < 20 (pseudogene BRCA1P1, repeats). Thresholds: `--min_exon_depth`, `--min_exon_pct20`,
@@ -283,7 +339,7 @@ prints the open tab with all genes expanded, with page numbers.
 - Variant quality flags: FILTER, DP < 15, GQ < 20, allele fraction outside 25-75 % for heterozygous
   calls, MQ < 40, location in an uncertain exon.
 
-## ACMG/AMP hints
+### ACMG/AMP hints
 
 Automated pre-checks of single criteria following the ClinGen ENIGMA BRCA1/BRCA2 VCEP specifications
 v1.2 (Criteria Specification Registry GN092 and GN097). **No classification is assigned.** ClinVar
@@ -321,7 +377,7 @@ Not implemented: PS1, PM3, BS2, BS4 and RNA evidence of the sample itself. The g
 for PM2_Supporting) are not checked; each hint says so. Known exceptions such as BRCA2 p.Lys3326Ter
 are noted.
 
-## Legacy names and GRCh37 positions
+### Legacy names and GRCh37 positions
 
 For comparison with older laboratory reports every small variant also carries its GRCh37 position
 and BIC-style legacy names (`grch37Pos`, `bicNames`; shown next to HGVS in the report). Both loci
@@ -334,7 +390,7 @@ Against the 4,464 BRCA Exchange entries with a nucleotide BIC name (release of 2
 computed names was identical in 89.3 % and matched position and type in 96.9 %; the rest differ in
 spelling (for example `343del4` instead of `343delAAAG`). HGVS remains the reference nomenclature.
 
-## Reproducibility
+### Reproducibility
 
 - Pinned versions in `envs/brca12.yml`, `envs/delly.yml` (Delly 1.3.3, native on Apple Silicon; its
   own environment because it needs a newer zlib than the VEP 113 perl stack) and
@@ -344,7 +400,7 @@ spelling (for example `343del4` instead of `343delAAAG`). HGVS remains the refer
 - `brca12_commands.sh` contains every executed command verbatim; `pipeline_info/` holds the
   Nextflow trace, timeline and report.
 
-## Limitations
+### Limitations
 
 - Single sample: CNVs are candidates only (no cohort for GATK gCNV); confirm by MLPA.
 - Mosaics: at about 30x WGS, spiked variants at 5 % allele fraction were reported in 28 of 94 cases and
@@ -370,7 +426,7 @@ spelling (for example `343del4` instead of `343delAAAG`). HGVS remains the refer
   assembly-based truth (BRCA1 3' UTR poly-T).
 - DeepVariant on macOS is only available via Docker; the default is GATK HaplotypeCaller.
 
-## Tests
+### Tests
 
 ```bash
 python3 -m unittest discover -s tests   # report logic on synthetic data
@@ -381,7 +437,7 @@ bash tests/run_stub_batch.sh            # two samples from a sample sheet, then 
 Both run in GitHub Actions on every push. They check the pipeline wiring and the reporting logic,
 not the accuracy of the external callers.
 
-## Validation (GIAB HG001, HG002)
+### Validation (GIAB HG001, HG002)
 
 Small-variant calls were compared with the GIAB v4.2.1 truth sets inside the GIAB high-confidence
 part of BRCA1/BRCA2. Reads were taken from GIAB Illumina data at about 30-36x and run from FASTQ.
@@ -405,7 +461,7 @@ recall 0.988). The HG004 errors came from soft-clipped poly-G read ends and are 
 are now hard-clipped before calling); the three HG005 misses are intronic sites with 8 to 22 reads
 in 2x250 bp reads and remain.
 
-## Validation with pathogenic variants, large deletions and Alu insertions
+### Validation with pathogenic variants, large deletions and Alu insertions
 
 Three further experiments, all for research use and none a clinical validation:
 
@@ -424,7 +480,7 @@ does not find events below about 10 kb; exon-level events currently rest on Mant
 with a pathogenic exon deletion, duplication or Alu insertion was available. Details, tables and
 limits: [validation/pathogenic/README.md](validation/pathogenic/README.md).
 
-## Validation on exome and amplicon data
+### Validation on exome and amplicon data
 
 Three public GIAB data sets, re-aligned from FASTQ to GRCh38 and compared with GIAB v4.2.1
 (`validation/targeted/run_targeted.sh`). Counts are inside the targets and the GIAB confident regions.
@@ -442,7 +498,7 @@ indel candidates for Ion Torrent), so this is not an independent test of those t
 GIAB HG002 WGS benchmark run inside the Docker image gave the same result as the conda run (SNVs
 95 of 95, indels 19 of 20, exons ±20 bp 12 of 12, one indel false positive).
 
-## Validation of mosaic candidates
+### Validation of mosaic candidates
 
 94 small variants (SNVs and indels up to 40 bp) were spiked into real HG002 reads (about 30x) at
 allele fractions of 5 to 30 %, plus a negative control (`validation/pathogenic/run_mosaic.sh`).
@@ -459,7 +515,7 @@ allele fractions of 5 to 30 %, plus a negative control (`validation/pathogenic/r
 Germline calls at these fractions carry the flag "unusual allele balance". At 30x, about 1.5 reads
 carry a 5 % variant, which sets the limit; spiked variants are simulated, not patient samples.
 
-## Validation against assembly-based truth (HPRC) and long reads
+### Validation against assembly-based truth (HPRC) and long reads
 
 39 samples of the Human Pangenome Reference Consortium are also in the 1000 Genomes 30x data. Their
 haplotype-resolved assemblies give a truth for the whole of both genes that does not depend on
@@ -515,21 +571,22 @@ were found inside the gene loci, none in an exon; the 126 bp tandem-repeat inser
 
 ## Deutsch (Kurzfassung)
 
-BRCA1/BRCA2-Keimbahnauswertung aus WGS, nur GRCh38: BWA-MEM, samtools, GATK HaplotypeCaller,
-Delly (oder Manta), CNVkit, VEP mit ClinVar und mosdepth je Exon, Bericht als HTML/Markdown/Excel/JSON
-(Englisch und Deutsch, `--report_lang de` zeigt Deutsch zuerst). Nur für Forschung (RUO). Ergebnisse dürfen nicht ohne klinisch
-validierte Bestätigung medizinisch interpretiert werden.
+brca12-wgs 2.0 untersucht BRCA1 und BRCA2 aus Genomdaten (FASTQ, BAM oder CRAM, nur GRCh38) mit
+einem Rust-Programm ohne externe Werkzeuge: kleine Varianten, Strukturvarianten, Exon-Kopienzahl
+und Abdeckung, Ergebnis je Gen als HTML (Deutsch und Englisch), TSV und JSON. Nur für Forschung
+(RUO). Ergebnisse dürfen nicht ohne klinisch validierte Bestätigung medizinisch interpretiert werden.
 
 ## Citation
 
 Jungwirth P. brca12-wgs: BRCA1/BRCA2 germline analysis from whole-genome sequencing (GRCh38).
 Zenodo, 2026. https://doi.org/10.5281/zenodo.24173638 (all versions; it always points to the newest
-release, at present 1.1.0; see also [CITATION.cff](CITATION.cff)).
+release; see also [CITATION.cff](CITATION.cff)).
 
 Author: Peter Jungwirth, PJ Labs, ORCID [0009-0001-3351-1179](https://orcid.org/0009-0001-3351-1179)
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The pipeline calls third-party tools that keep their own licences
-(GATK BSD-3, Delly BSD-3, Manta GPL-3, CNVkit Apache-2.0, VEP Apache-2.0, BWA GPL-3, samtools/bcftools MIT,
-mosdepth MIT); they are installed separately and not redistributed here.
+MIT, see [LICENSE](LICENSE). Version 2.0 uses only Rust crates under permissive licences. The 1.x
+pipeline calls third-party tools that keep their own licences (GATK BSD-3, Delly BSD-3, Manta GPL-3,
+CNVkit Apache-2.0, VEP Apache-2.0, BWA GPL-3, samtools/bcftools MIT, mosdepth MIT); they are
+installed separately and not redistributed here.

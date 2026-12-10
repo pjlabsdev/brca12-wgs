@@ -1,4 +1,4 @@
-//! brca12-wgs 2.0 (in development): BRCA1/BRCA2 germline analysis from whole-genome sequencing in
+//! brca12-wgs 2.0: BRCA1/BRCA2 germline analysis from whole-genome sequencing in
 //! one program, without external tools. Research use only (RUO).
 mod aln;
 mod annot;
@@ -24,7 +24,7 @@ mod util;
 
 use std::io::{self, BufRead};
 
-const USAGE: &str = "brca12-wgs 2.0.0-dev (research use only)
+const USAGE: &str = "brca12-wgs 2.0.0 (research use only)
 
 usage:
   brca12-wgs INPUT.bam|INPUT.cram OUTPREFIX --reference REF.fa [--exons BED] [--regions BED]

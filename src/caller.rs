@@ -19,9 +19,11 @@
 //!    scored with GATK's priors (heterozygosity 0.001 SNV, 1.25e-4 indel). QUAL = phred
 //!    P(0/0 | reads); called when QUAL >= 30 and the best genotype is not 0/0; two different alleles
 //!    at one site give one record with genotype 1/2.
-//! 6. Filters as GATK hard filters: QD < 2, FS > 60 (SNV) / > 200 (indel); SOR only reported.
+//! 6. Filters as GATK hard filters: QD < 2, FS > 60 (SNV) / > 200 (indel); SB: heterozygous SNV
+//!    with SOR > 3 and alt reads < 30 % (strand-specific error next to poly-A/T runs).
 use crate::assemble;
 use crate::reads::{self, Op, Read};
+use rayon::prelude::*;
 use std::collections::HashMap;
 use std::io;
 
@@ -400,6 +402,7 @@ fn pair_hmm(read: &[u8], qual: &[u8], hap: &[u8]) -> f64 {
     pd[0] = 0.0;
     let (mut cm, mut ci, mut cd) = (vec![0f64; m + 1], vec![0f64; m + 1], vec![0f64; m + 1]);
     let mut prev_delta = 10f64.powf(-gq[0] / 10.0);
+    let hap_up: Vec<u8> = hap.iter().map(|b| b.to_ascii_uppercase()).collect();
     for i in 1..=n {
         let q = qual.get(i - 1).copied().unwrap_or(30) as f64;
         let e = 10f64.powf(-q / 10.0).min(0.75); // quality 0 (mates disagree, long clips): uninformative
@@ -409,12 +412,20 @@ fn pair_hmm(read: &[u8], qual: &[u8], hap: &[u8]) -> f64 {
         cm[0] = 0.0;
         ci[0] = 0.0;
         cd[0] = 0.0;
-        for j in 1..=m {
-            let hb = hap[j - 1].to_ascii_uppercase();
-            let prior = if rb == hb || rb == b'N' || hb == b'N' { 1.0 - e } else { e / 3.0 };
-            cm[j] = prior * (pm[j - 1] * mm + pi[j - 1] * gm + pd[j - 1] * gm);
-            ci[j] = pm[j] * delta + pi[j] * eps;
-            cd[j] = cm[j - 1] * delta + cd[j - 1] * eps;
+        // the same operations in the same order as cell by cell with indices (bit-identical), but the
+        // left neighbours stay in registers and the slices have fixed lengths (no bounds checks)
+        let (p_eq, p_ne) = (1.0 - e, e / 3.0);
+        let (mut m_left, mut d_left) = (0f64, 0f64);
+        let rows = hap_up.iter().zip(pm.windows(2)).zip(pi.windows(2)).zip(pd[..m].iter()).zip(cm[1..].iter_mut()).zip(ci[1..].iter_mut()).zip(cd[1..].iter_mut());
+        for ((((((&hb, pmw), piw), &pd_l), cmj), cij), cdj) in rows {
+            let prior = if rb == hb || rb == b'N' || hb == b'N' { p_eq } else { p_ne };
+            let mv = prior * (pmw[0] * mm + piw[0] * gm + pd_l * gm);
+            *cij = pmw[1] * delta + piw[1] * eps;
+            let dv = m_left * delta + d_left * eps;
+            *cmj = mv;
+            *cdj = dv;
+            m_left = mv;
+            d_left = dv;
         }
         prev_delta = delta;
         std::mem::swap(&mut pm, &mut cm);
@@ -521,6 +532,12 @@ fn overlaps(a: &Allele, b: &Allele) -> bool {
 /// Call variants in [start, end) (0-based) of `chrom`: candidates are grouped into clusters (gaps
 /// <= 10 bp); every read is aligned (pair-HMM) against the reference and the candidate haplotypes of
 /// its cluster; the best diploid pair of haplotypes gives the genotypes.
+/// filter SB: alt reads on one strand (SOR > 3) and below 30 % of the reads
+fn strand_error(sor: f64, ref_reads: u32, alt_reads: u32) -> bool {
+    sor > 3.0 && (alt_reads as f64) < 0.3 * (ref_reads + alt_reads) as f64
+}
+
+static SNV_SB: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_SNV_SB").as_deref() != Ok("0"));
 static MISMAP: std::sync::LazyLock<f64> = std::sync::LazyLock::new(|| std::env::var("BRCA12_MISMAP").ok().and_then(|v| v.parse().ok()).unwrap_or(5.0));
 
 pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u64, p: &Params) -> io::Result<Vec<Call>> {
@@ -551,8 +568,10 @@ pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u6
             _ => clusters.push(vec![a]),
         }
     }
-    let mut calls = vec![];
-    for cl0 in clusters {
+    // clusters are independent: each is called on its own thread (rayon), and the calls are put
+    // back in cluster order, so the output is the same as one after the other
+    let per_cluster: Vec<Vec<Call>> = clusters.into_par_iter().map(|cl0| {
+        let mut calls = vec![];
         // alignment candidates: the best supported 5 of a cluster form all combinations
         let mut cl = cl0.clone();
         if cl.len() > 5 {
@@ -667,7 +686,7 @@ pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u6
         let seqs: Vec<Vec<u8>> = haps.iter().map(|h| haplotype(&rf, off, ws, we, &h.iter().map(|&i| &cl[i]).collect::<Vec<_>>())).collect();
         let rds: Vec<&Read> = rs.iter().filter(|r| r.start < ce && r.end > cs).collect();
         if rds.is_empty() {
-            continue;
+            return calls;
         }
         // base qualities as GATK HaplotypeCaller: below Q18 lowered to Q6, capped at the read's MAPQ
         // (quality 0 of disagreeing mates stays uninformative)
@@ -946,7 +965,16 @@ pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u6
             if (!indel && fs > 60.0) || (indel && fs > 200.0) {
                 filters.push("FS");
             }
-            // SOR is reported but not used as a filter on its own: it removed real SNVs in HG001
+            // SOR is not used as a filter on its own: it removed real SNVs in HG001. Together with a
+            // low allele fraction it is: a heterozygous SNV whose alt reads lie on one strand (SOR > 3)
+            // and make up less than 30 % of the reads is a strand-specific sequencing error, mostly
+            // G>T / C>A right next to a poly-A/T run. 38 HPRC genomes (1000 Genomes NYGC 30x, truth
+            // HPRC v2.0): 40 of 69 false SNVs filtered, no true SNV lost (SOR > 3 alone: 47 and 17;
+            // allele fraction < 0.35: 45 and 2). BRCA12_SNV_SB=0 switches it off.
+            let het = records.iter().all(|r| r.2 .0 != r.2 .1);
+            if !indel && het && *SNV_SB && strand_error(so, adr, ada) {
+                filters.push("SB");
+            }
             for (allele, alts, gt) in records {
                 calls.push(Call {
                     chrom: chrom.to_string(),
@@ -964,7 +992,9 @@ pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u6
                 });
             }
         }
-    }
+        calls
+    }).collect();
+    let mut calls: Vec<Call> = per_cluster.into_iter().flatten().collect();
     calls.sort_by(|a, b| a.allele.pos.cmp(&b.allele.pos));
     Ok(calls)
 }
@@ -985,6 +1015,9 @@ pub fn write_vcf(path: &str, sample: &str, contigs: &[(String, u64)], calls: &[C
     writeln!(f, "##INFO=<ID=SOR,Number=1,Type=Float,Description=\"Strand odds ratio (GATK)\">")?;
     writeln!(f, "##FILTER=<ID=QD,Description=\"QUAL / alt reads < 2\">")?;
     writeln!(f, "##FILTER=<ID=FS,Description=\"FS > 60 (SNV) or > 200 (indel)\">")?;
+    if *SNV_SB {
+        writeln!(f, "##FILTER=<ID=SB,Description=\"heterozygous SNV with SOR > 3 and alt reads < 30 %\">")?;
+    }
     writeln!(f, "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample}")?;
     for c in calls {
         let alt = match &c.alt2 {
@@ -999,6 +1032,23 @@ pub fn write_vcf(path: &str, sample: &str, contigs: &[(String, u64)], calls: &[C
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod strand_error_tests {
+    use super::*;
+
+    #[test]
+    fn one_strand_low_fraction_snv_is_filtered() {
+        // HG00733 chr17:43067274 G>T: 7 alt reads all forward, 31 reference reads on both strands
+        let so = sor(15, 16, 7, 0);
+        assert!(so > 3.0);
+        assert!(strand_error(so, 31, 7));
+        // the same strand split at a heterozygous fraction stays
+        assert!(!strand_error(so, 20, 18));
+        // balanced strands stay
+        assert!(!strand_error(sor(15, 16, 4, 3), 31, 7));
+    }
 }
 
 #[cfg(test)]

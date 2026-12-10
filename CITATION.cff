@@ -9,7 +9,7 @@ authors:
     orcid: "https://orcid.org/0009-0001-3351-1179"
 repository-code: "https://github.com/pjlabsdev/brca12-wgs"
 license: MIT
-version: 1.1.1
+version: 2.0.0
 doi: 10.5281/zenodo.24173638
-date-released: 2026-11-22
-keywords: [BRCA1, BRCA2, whole-genome sequencing, Nextflow, GRCh38]
+date-released: 2026-12-10
+keywords: [BRCA1, BRCA2, whole-genome sequencing, Rust, GRCh38]
