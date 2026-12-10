@@ -91,9 +91,9 @@ there has a section here. Without arguments the program prints its usage lines a
 
 **What:** reference missing.
 
-**Cause:** --reference is not given, or the FASTA has no .fai index next to it.
+**Cause:** a read of a CRAM file lies outside the part of GRCh38 built into the program (other --regions), or the FASTA given has no .fai index next to it.
 
-**What to do:** give the GRCh38 FASTA with --reference and create its index with samtools faidx.
+**What to do:** give the GRCh38 FASTA the CRAM was compressed with by --reference, with its index (samtools faidx).
 
 ## BW-E018
 
@@ -107,9 +107,9 @@ there has a section here. Without arguments the program prints its usage lines a
 
 **What:** reference does not fit.
 
-**Cause:** a gene region or transcript is not in the reference, or the MANE transcript does not translate on it (not GRCh38).
+**Cause:** a gene region or transcript is not in the reference, the MANE transcript does not translate on it, or chr13/chr17 of the input have other lengths than in GRCh38 (another assembly).
 
-**What to do:** give the GRCh38 FASTA the data were aligned to (chromosome names chr13, chr17).
+**What to do:** use data aligned to GRCh38 (chromosome names chr13, chr17), or give the FASTA the data were aligned to by --reference.
 
 ## BW-E020
 

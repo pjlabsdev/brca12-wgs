@@ -1,5 +1,5 @@
 ﻿# brca12-wgs 2.0 Start for Windows: double-click brca12-wgs-start.bat (or run this file in PowerShell).
-# Asks for the input (BAM, CRAM or the two FASTQ files) and once for the GRCh38 reference FASTA,
+# Asks for the input (BAM, CRAM or the two FASTQ files); no reference genome is needed;
 # which it remembers; drag a file into the window (the path is inserted) or type the path. Checks for
 # a new release, runs brca12-wgs with a progress display and shows the result (taken over from kir-wgs).
 $ErrorActionPreference = 'Stop'
@@ -179,24 +179,6 @@ if ($env:BRCA12_NO_UPDATE -ne '1') {
   } catch { }
 }
 
-# ── reference: BRCA12_WGS_REF, else the one remembered from the last start, else asked once ──
-$ConfDir = Join-Path $env:USERPROFILE '.brca12-wgs'
-$ConfRef = Join-Path $ConfDir 'reference'
-$Ref = $env:BRCA12_WGS_REF
-if (-not $Ref -and (Test-Path $ConfRef)) { $Ref = (Get-Content -LiteralPath $ConfRef -Raw).Trim() }
-if (-not $Ref -or -not (Test-Path -LiteralPath $Ref -PathType Leaf) -or -not (Test-Path -LiteralPath "$Ref.fai" -PathType Leaf)) {
-  Write-Host ''
-  Line (T 'Einmalige Einrichtung' 'One-time setup') 'GRCh38'
-  Write-Host ('  ' + (T 'Gebraucht wird das Referenzgenom GRCh38 als FASTA mit Index (.fai daneben), mit dem die Daten ausgerichtet wurden.' 'Needed is the GRCh38 reference genome as FASTA with its index (.fai next to it), the one the data were aligned to.')) -ForegroundColor DarkGray
-  while ($true) {
-    $Ref = AskPath 'GRCh38-FASTA hineinziehen oder Pfad eingeben:' 'Drop the GRCh38 FASTA or enter its path:'
-    if (Test-Path -LiteralPath "$Ref.fai" -PathType Leaf) { break }
-    Write-Host ('  ' + (T 'Der Index fehlt:' 'The index is missing:') + " $Ref.fai") -ForegroundColor Red
-  }
-  New-Item -ItemType Directory -Path $ConfDir -Force | Out-Null
-  Set-Content -LiteralPath $ConfRef -Value $Ref -Encoding UTF8
-}
-
 # ── input ─────────────────────────────────────────────────────────────────────
 function Stop([string]$msg) { Write-Host "  $msg" -ForegroundColor Red; Finish 1 }
 $In = AskPath 'BAM, CRAM oder FASTQ (R1) hier hineinziehen oder Pfad eingeben, dann Enter:' 'Drop a BAM, CRAM or FASTQ (R1) here or enter its path, then press Enter:'
@@ -223,6 +205,11 @@ if ($true) {
   }
 }
 
+# ── reference: none needed (GRCh38 is built into the program, also for CRAM); BRCA12_WGS_REF
+#    still gives a FASTA for a CRAM file of another reference ──
+$Ref = ''
+if ($lower.EndsWith('.cram') -and $env:BRCA12_WGS_REF) { $Ref = $env:BRCA12_WGS_REF }
+
 $S = [IO.Path]::GetFileName($In)
 foreach ($x in @('.fastq.gz', '.fq.gz', '.fastq', '.fq', '.bam', '.cram')) { if ($S.ToLowerInvariant().EndsWith($x)) { $S = $S.Substring(0, $S.Length - $x.Length); break } }
 if ($isFq) { $S = $S -replace '_S\d+_L\d{3}_R1_001$', '' -replace '_L\d{3}_R1_001$', '' -replace '_R1_001$', '' -replace '([._])[Rr]?1$', '' }
@@ -237,7 +224,7 @@ Write-Host ''
 Divider
 Line (T 'Probe' 'Sample') $S 'Gray'
 Line (T 'Eingabe' 'Input') ([IO.Path]::GetFileName($In) + $(if ($In2) { ' + ' + [IO.Path]::GetFileName($In2) } else { '' })) 'Gray'
-Line (T 'Referenz' 'Reference') ([IO.Path]::GetFileName($Ref)) 'Gray'
+Line (T 'Referenz' 'Reference') $(if ($Ref) { [IO.Path]::GetFileName($Ref) } else { T 'GRCh38, eingebaut' 'GRCh38, built in' }) 'Gray'
 Line (T 'Ausgabe' 'Output') $Out 'Gray'
 Line 'Threads' "$Threads" 'Gray'
 Divider
@@ -248,8 +235,9 @@ $Prefix = Join-Path $Out $S
 $Host.UI.RawUI.WindowTitle = "brca12-wgs · $S"
 if ($DE) { $env:BRCA12_LANG = 'de' } else { $env:BRCA12_LANG = 'en' }   # language of the result page PREFIX.html
 
-if ($In2 -ne '') { $argv = @($In, $In2, $Prefix, '--reference', $Ref, '--threads', "$Threads") }
-else { $argv = @($In, $Prefix, '--reference', $Ref) }
+$refArg = @(); if ($Ref) { $refArg = @('--reference', $Ref) }
+if ($In2 -ne '') { $argv = @($In, $In2, $Prefix) + $refArg + @('--threads', "$Threads") }
+else { $argv = @($In, $Prefix) + $refArg }
 $Tab = "$Prefix.tsv"
 
 Write-Host ''

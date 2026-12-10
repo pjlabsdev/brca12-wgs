@@ -15,8 +15,8 @@ the server started.
 
 ## run_start
 
-Starts an [analysis](run.md): `inputs` (two FASTQ files or one BAM/CRAM), `prefix`, `reference`,
-optional `threads` and `trace`. Returns `run_id`, `prefix` and the path of the log.
+Starts an [analysis](run.md): `inputs` (two FASTQ files or one BAM/CRAM), `prefix`, optional
+`reference` (not needed: GRCh38 is built in), `threads` and `trace`. Returns `run_id`, `prefix` and the path of the log.
 
 ## run_status
 

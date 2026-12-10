@@ -1,6 +1,6 @@
 #!/bin/bash
 # brca12-wgs 2.0 Start: double-click (macOS: .command opens in Terminal) or run `bash brca12-wgs-start.command`.
-# Asks for the input (BAM, CRAM or FASTQ pair) and, once, for the GRCh38 reference; drag the files into
+# Asks for the input (BAM, CRAM or FASTQ pair); no reference genome is needed; drag the files into
 # the window (Terminal inserts their paths) or type them. Runs brca12-wgs with a progress display and
 # opens the result page. Built on the hla-wgs start file (same display and input handling).
 # Disk dropout (an external disk that disconnects under load): if the input or the reference is gone
@@ -204,37 +204,27 @@ check_update() {
 }
 check_update "$@"
 
-# ── reference: BRCA12_WGS_REF, else the one remembered from the last start, else asked once ──
-REF="${BRCA12_WGS_REF:-$(cat "$CONF/reference" 2>/dev/null)}"
-if [ -z "$REF" ] || [ ! -f "$REF" ] || [ ! -f "$REF.fai" ]; then
-  printf '\n'
-  row 2 "$(tr_ "Einmalige Einrichtung" "One-time setup")" "GRCh38" "$ACC"
-  printf '  %s%s%s\n' "$MUT" "$(tr_ "Gebraucht wird das Referenzgenom GRCh38 als FASTA mit Index (.fai daneben), mit dem die Daten ausgerichtet wurden." "Needed is the GRCh38 reference genome as FASTA with its index (.fai next to it), the one the data were aligned to.")" "$RST"
-  while true; do
-    askpath "GRCh38-FASTA hineinziehen oder Pfad eingeben:" "Drop the GRCh38 FASTA or enter its path:"
-    REF="$REPLY_PATH"
-    [ -f "$REF.fai" ] && break
-    printf '  %s%s %s.fai%s\n' "$ERR" "$(tr_ "Der Index fehlt:" "The index is missing:")" "$REF" "$RST"
-  done
-  mkdir -p "$CONF" && printf '%s\n' "$REF" > "$CONF/reference"
-fi
-
 # ── input ────────────────────────────────────────────────────────────────────
 askpath "BAM, CRAM oder FASTQ (R1) hier hineinziehen oder Pfad eingeben, dann Enter:" "Drop a BAM, CRAM or FASTQ (R1) here or enter its path, then press Enter:"
 IN="$REPLY_PATH"
 lower="$(printf '%s' "$IN" | tr '[:upper:]' '[:lower:]')"
-IN2=""
+IN2=""; CRAM=""; REF=""
 stop() { printf '  %s%s%s\n' "$ERR" "$1" "$RST"; finish 1; }
 case "$lower" in
   *.bam)
     if [ ! -f "$IN.bai" ] && [ ! -f "${IN%.*}.bai" ] && [ ! -f "$IN.csi" ]; then stop "$(tr_ "Zur BAM fehlt der Index (.bai daneben)." "The BAM index (.bai) is missing.")"; fi ;;
   *.cram)
+    CRAM=1
     [ -f "$IN.crai" ] || stop "$(tr_ "Zur CRAM fehlt der Index (.crai daneben)." "The CRAM index (.crai) is missing.")" ;;
   *.fq|*.fastq|*.fq.gz|*.fastq.gz)
     askpath "Zweite FASTQ-Datei (R2) hineinziehen:" "Drop the second FASTQ file (R2):"; IN2="$REPLY_PATH"
     printf '  %s%s%s\n' "$MUT" "$(tr_ "FASTQ: Das Programm liest alle Reads des Genoms und richtet die von BRCA1/BRCA2 selbst aus (bei 30x etwa 6 Minuten). Weitere Programme braucht es nicht." "FASTQ: the program reads every read of the genome and aligns those of BRCA1/BRCA2 itself (about 6 minutes at 30x). No other programs are needed.")" "$RST" ;;
   *) stop "$(tr_ "Unbekanntes Format. Erlaubt sind BAM, CRAM oder FASTQ." "Unknown format. Allowed are BAM, CRAM or FASTQ.")" ;;
 esac
+
+# ── reference: none needed (GRCh38 is built into the program, also for CRAM); BRCA12_WGS_REF
+#    still gives a FASTA for a CRAM file of another reference ──
+if [ -n "$CRAM" ] && [ -n "${BRCA12_WGS_REF:-}" ]; then REF="$BRCA12_WGS_REF"; fi
 
 # sample name and an output folder that holds no earlier result
 S="$(basename "$IN")"
@@ -251,7 +241,7 @@ printf '\n'
 divider
 row 2 "$(tr_ "Probe" "Sample")" "$S" "$MUT" ""
 row 2 "$(tr_ "Eingabe" "Input")" "$(basename "$IN")${IN2:+ + $(basename "$IN2")}" "$MUT" ""
-row 2 "$(tr_ "Referenz" "Reference")" "$(basename "$REF")" "$MUT" ""
+row 2 "$(tr_ "Referenz" "Reference")" "${REF:+$(basename "$REF")}${REF:-$(tr_ "GRCh38, eingebaut" "GRCh38, built in")}" "$MUT" ""
 row 2 "$(tr_ "Ausgabe" "Output")" "$SHOWOUT" "$MUT" ""
 row 2 "Threads" "$T" "$MUT" ""
 divider
@@ -264,15 +254,16 @@ printf '\n'
 title "brca12-wgs · $S"
 [ "$DE" = 1 ] && export BRCA12_WGS_LANG=de   # result page PREFIX.html in German first
 STALL="${BRCA12_STALL:-120}"; RESTARTS="${BRCA12_RESTARTS:-3}"
-reachable() { [ -f "$IN" ] && [ -f "$REF" ] && { [ -z "$IN2" ] || [ -f "$IN2" ]; }; }
+REFARG=(); [ -n "$REF" ] && REFARG=(--reference "$REF")
+reachable() { [ -f "$IN" ] && { [ -z "$REF" ] || [ -f "$REF" ]; } && { [ -z "$IN2" ] || [ -f "$IN2" ]; }; }
 L_READ="$(tr_ "Reads lesen und ausrichten" "Reading and aligning reads")"; L_READ_OK="$(tr_ "Reads ausgerichtet" "Reads aligned")"
 L_RUN="$(tr_ "Analyse" "Analysis")"
 START=$(now); attempt=0
 while true; do
   if [ -n "$IN2" ]; then
-    "$BIN" "$IN" "$IN2" "$OUT/$S" --reference "$REF" --threads "$T" >"$LOG" 2>&1 & PID=$!
+    "$BIN" "$IN" "$IN2" "$OUT/$S" ${REFARG[@]+"${REFARG[@]}"} --threads "$T" >"$LOG" 2>&1 & PID=$!
   else
-    "$BIN" "$IN" "$OUT/$S" --reference "$REF" >"$LOG" 2>&1 & PID=$!
+    "$BIN" "$IN" "$OUT/$S" ${REFARG[@]+"${REFARG[@]}"} >"$LOG" 2>&1 & PID=$!
   fi
   # phases from the log: FASTQ reading and alignment ("read pairs read"), then the analysis
   phase=2; [ -n "$IN2" ] && phase=1

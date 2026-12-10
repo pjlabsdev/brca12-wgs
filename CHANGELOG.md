@@ -3,6 +3,20 @@
 ## Unreleased
 
 - Update in the program itself: `brca12-wgs update` downloads the newest release of this system from GitHub and replaces the program files in its folder (the reference and the results stay); `brca12-wgs update --check` only looks (exit code 10 = newer release). At the start of a run in a terminal the program asks (3 s at most, `[y/N]`) and after the update runs the same command again with the new version; without a terminal nothing is asked and nothing goes to the network. `BRCA12_NO_UPDATE=1` switches the check off. Before, only the start file could update. Manual page `docs/manual/update.md`. The result files are unchanged.
+- No reference genome needed, for BAM, CRAM and FASTQ: the part of GRCh38 (hs38d1) the analysis
+  reads is built into the program (`assets/grch38_brca12.pack.gz`, 727 KB: gene regions +/- 250 kb
+  with 10 kb more, the decoy loci of the FASTQ path, 282 windows with 2.47 Mb of sequence, which
+  31-mers of these windows occur once in the whole genome, and names, lengths and MD5 of all 2580
+  contigs). `--reference` stays possible and gives the same result: all result files of the 7 GIAB
+  BAMs and FASTQ pairs are byte-identical with and without `--reference` and with v2.0.0, and of 7
+  GIAB CRAMs with and without `--reference`. CRAM is read through noodles-cram 0.102.0 with one
+  change (`vendor/noodles-cram/PATCH.md`: a slice whose reference contains unknown bases is not
+  checked by MD5); the CRAM header must match GRCh38 (length and M5), slices inside the built-in part
+  are checked, and a read whose bases would come from outside it stops the run (BW-E017) except for
+  the chromosome-wide depth baseline. A BAM or CRAM of another assembly is refused (BW-E019). The
+  start files no longer ask for a reference; the MCP tool `run_start` takes `reference` as optional.
+  New command `brca12-wgs build-refpack GRCh38.fa OUT.pack.gz` builds the pack (40 s).
+
 ## 2.0.0 (2026-12-10)
 
 brca12-wgs 2.0 is one Rust program that replaces the Nextflow pipeline of 1.x for whole genomes:

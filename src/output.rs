@@ -378,7 +378,7 @@ pub fn run(r: &Run) -> io::Result<Value> {
     let low: Vec<Value> = table["lowCoverageIntervals"].as_array().cloned().unwrap_or_default();
     let sample = std::path::Path::new(r.prefix).file_name().and_then(|n| n.to_str()).unwrap_or("sample").to_string();
     // small variants with annotation (needs the reference FASTA)
-    let reference = r.reference.ok_or_else(|| crate::errors::err("BW-E017", "--reference REF.fa is needed (variant calling and HGVS)"))?;
+    let reference = r.reference.unwrap_or(crate::refseq::BUILTIN);
     let tables = Tables::load();
     let step = runlog::begin("small_variants");
     let vrows = variants(r.input, reference, r.regions, r.calling_padding, &tables)?;
@@ -559,7 +559,7 @@ pub fn run(r: &Run) -> io::Result<Value> {
     let mut rep = json!({
         "tool": "brca12-wgs", "version": env!("CARGO_PKG_VERSION"), "schema": SCHEMA,
         "sample": sample,
-        "input": {"files": [r.input], "reference": r.reference},
+        "input": {"files": [r.input], "reference": r.reference.unwrap_or(crate::refseq::BUILTIN)},
         "analysis_time": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
         "research_use_only": true,
         "analysed": if cnv_on { json!(["coverage", "read_qc", "small_variants", "annotation", "exon_copy_number", "structural_variants", "insertion_signals"]) }

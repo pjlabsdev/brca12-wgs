@@ -36,6 +36,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("exon-cnv", include_str!("../docs/manual/exon-cnv.md")),
     ("sv", include_str!("../docs/manual/sv.md")),
     ("pileup", include_str!("../docs/manual/pileup.md")),
+    ("build-refpack", include_str!("../docs/manual/build-refpack.md")),
     ("validate", include_str!("../docs/manual/validate.md")),
 ];
 
@@ -54,8 +55,8 @@ fn tools() -> Value {
     let s = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
     json!([
         {"name": "run_start", "title": "Start an analysis",
-         "description": "Start brca12-wgs on this computer. inputs = [R1.fastq.gz, R2.fastq.gz] or [file.bam|file.cram]; reference = the GRCh38 FASTA with .fai. Results, report part and run log are written to PREFIX.*. Returns a run_id.",
-         "inputSchema": s(json!({"inputs": {"type": "array", "items": {"type": "string"}}, "prefix": {"type": "string", "description": "output prefix, e.g. /data/out/SAMPLE"}, "reference": {"type": "string"}, "threads": {"type": "integer"}, "trace": {"type": "string", "description": "positions to follow in detail, e.g. chr17:43064827"}}), &["inputs", "prefix", "reference"]),
+         "description": "Start brca12-wgs on this computer. inputs = [R1.fastq.gz, R2.fastq.gz] or [file.bam|file.cram]; reference = optional GRCh38 FASTA with .fai (BAM, CRAM and FASTQ use the GRCh38 reference built into the program). Results, report part and run log are written to PREFIX.*. Returns a run_id.",
+         "inputSchema": s(json!({"inputs": {"type": "array", "items": {"type": "string"}}, "prefix": {"type": "string", "description": "output prefix, e.g. /data/out/SAMPLE"}, "reference": {"type": "string"}, "threads": {"type": "integer"}, "trace": {"type": "string", "description": "positions to follow in detail, e.g. chr17:43064827"}}), &["inputs", "prefix"]),
          "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}},
         {"name": "run_status", "title": "Status and progress of a run",
          "description": "State (running, finished, failed, interrupted, cancelled), last step, last sign of life, and the error with its code if the run failed. Give run_id, or prefix for any run with a log.",
@@ -125,13 +126,16 @@ impl Server {
         match name {
             "run_start" => {
                 let prefix = str_arg(a, "prefix").ok_or("prefix missing")?;
-                let reference = str_arg(a, "reference").ok_or("reference missing (GRCh38 FASTA with .fai)")?;
+                let reference = str_arg(a, "reference");
                 let inputs: Vec<String> = a.get("inputs").and_then(|v| v.as_array()).ok_or("inputs missing")?.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect();
                 if !(1..=2).contains(&inputs.len()) {
                     return Err("give two FASTQ files or one BAM/CRAM".into());
                 }
                 let mut args: Vec<String> = inputs.clone();
-                args.extend([prefix.to_string(), "--reference".into(), reference.to_string()]);
+                args.push(prefix.to_string());
+                if let Some(r) = reference {
+                    args.extend(["--reference".into(), r.to_string()]);
+                }
                 if let Some(t) = a.get("threads").and_then(|v| v.as_u64()) {
                     args.extend(["--threads".into(), t.to_string()]);
                 }
@@ -219,7 +223,7 @@ impl Server {
                     "tool": "brca12-wgs", "version": env!("CARGO_PKG_VERSION"), "commit": option_env!("BRCA12_WGS_COMMIT").unwrap_or("unknown"),
                     "log_schema": crate::runlog::SCHEMA, "result_schema": crate::output::SCHEMA, "report_schema": crate::report::SCHEMA,
                     "annotation": {"transcripts": "MANE Select v1 (BRCA1 NM_007294.4, BRCA2 NM_000059.4)", "clinvar": t.clinvar_version, "gnomad": t.gnomad_version},
-                    "reference": "GRCh38, given per run (FASTA with .fai)",
+                    "reference": crate::refseq::pack_info(),
                 }))
             }
             _ => Err(format!("unknown tool {name}")),

@@ -1,7 +1,7 @@
 # Output (brca12-wgs 2.0)
 
-`brca12-wgs INPUT.bam|INPUT.cram OUTPREFIX --reference REF.fa` (or `R1.fastq.gz R2.fastq.gz
-OUTPREFIX --reference REF.fa`) writes, in the form of the hla-wgs output: `OUTPREFIX.html` (the
+`brca12-wgs INPUT.bam|INPUT.cram OUTPREFIX` (or `R1.fastq.gz R2.fastq.gz OUTPREFIX`; no reference
+genome needed, GRCh38 is built in) writes, in the form of the hla-wgs output: `OUTPREFIX.html` (the
 result page), `OUTPREFIX.tsv`, `OUTPREFIX.variants.tsv`, `OUTPREFIX.exons.tsv`, `OUTPREFIX.sv.tsv` and
 `OUTPREFIX.json`; from FASTQ also `OUTPREFIX.bam`. Research use only.
 
@@ -9,11 +9,11 @@ result page), `OUTPREFIX.tsv`, `OUTPREFIX.variants.tsv`, `OUTPREFIX.exons.tsv`, 
 
 `start/brca12-wgs-2-start.command` (built on the hla-wgs start file): double-click it on macOS (or
 `bash start/brca12-wgs-2-start.command`), drag the BAM, CRAM or the two FASTQ files into the window
-and, once, the GRCh38 reference FASTA (remembered in `~/.brca12-wgs/reference`). The program then
+(no reference genome needed). The program then
 runs with a progress display, writes everything to `~/Downloads/brca12-wgs-SAMPLE`, shows the result
 of both genes and opens the result page. `brca12-wgs html PREFIX.json` writes the page again.
 
-Before the first read the program checks the input, its index, the reference and its `.fai`, and
+Before the first read the program checks the input, its index, the reference and its `.fai` (when given), and
 that the output folder can be written. FASTQ input survives I/O errors (for example an external
 disk that disconnects briefly): it pauses, reopens the files and continues where it stopped
 (`BRCA12_IO_RETRIES`, default 6).
@@ -159,7 +159,7 @@ Schema `genome.brca12.v2`.
 ```json
 {
   "tool": "brca12-wgs", "version": "2.0.0", "schema": "genome.brca12.v2",
-  "sample": "PJ", "input": {"files": ["PJ.bam"], "reference": null},
+  "sample": "PJ", "input": {"files": ["PJ.bam"], "reference": "builtin:GRCh38"},
   "analysis_time": 1795426512, "research_use_only": true,
   "analysed": ["coverage", "read_qc"],
   "not_yet_analysed": ["small_variants", "annotation", "exon_copy_number", "cnv", "structural_variants", "insertion_signals"],

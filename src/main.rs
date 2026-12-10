@@ -17,6 +17,7 @@ mod mcp;
 mod output;
 mod reads;
 mod readstats;
+mod refseq;
 mod report;
 mod runlog;
 mod sv;
@@ -30,8 +31,11 @@ use std::io::{self, BufRead};
 const USAGE: &str = "brca12-wgs 2.0.0 (research use only)
 
 usage:
-  brca12-wgs INPUT.bam|INPUT.cram OUTPREFIX --reference REF.fa [--exons BED] [--regions BED]
-  brca12-wgs R1.fastq.gz R2.fastq.gz OUTPREFIX --reference REF.fa [--threads N]
+  brca12-wgs INPUT.bam|INPUT.cram OUTPREFIX [--exons BED] [--regions BED] [--reference REF.fa]
+  brca12-wgs R1.fastq.gz R2.fastq.gz OUTPREFIX [--threads N]
+      no reference genome needed: the GRCh38 sequence the analysis reads (gene regions +/- 250 kb,
+      decoys, genome-unique 31-mers, MD5 of every contig) is built into the program, also for CRAM;
+      --reference GRCh38.fa gives the same result
       paired whole-genome FASTQ: the reads of BRCA1/BRCA2 are found by genome-unique 31-mers,
       aligned inside the program (own aligner) to OUTPREFIX.bam, then analysed as below
       the analysis: writes OUTPREFIX.tsv (one line per gene), OUTPREFIX.variants.tsv (one line per
@@ -57,12 +61,14 @@ usage:
       median, status), chromosome medians and low-coverage intervals as JSON (1.1 schema)
   brca12-wgs readqc <BAM|CRAM> [--reference REF.fa] [--regions REGIONS.bed] [--padding 200]
       read statistics over the calling regions (gene regions +/- padding) like samtools stats
-  brca12-wgs call <BAM|CRAM> OUT.vcf --reference REF.fa [--regions BED] [--padding 200] [--sample NAME]
+  brca12-wgs call <BAM|CRAM> OUT.vcf [--reference REF.fa] [--regions BED] [--padding 200] [--sample NAME]
       SNVs and indels in the gene regions (+/- padding) with the own caller, as VCF
-  brca12-wgs annotate <VCF> --reference REF.fa
+  brca12-wgs annotate <VCF> [--reference REF.fa]
       HGVS c./p. and consequence on the MANE Select transcripts for every allele of a VCF
   brca12-wgs depth <BAM|CRAM> <chrom:start-end> [--reference REF.fa] [--min-mapq 20] [--no-mate-overlap]
       per-base depth (1-based positions), like mosdepth per-base or (--no-mate-overlap) samtools depth -a
+  brca12-wgs build-refpack GRCh38.fa OUT.pack.gz [--regions BED]
+      the built-in reference pack (assets/grch38_brca12.pack.gz) from a GRCh38 FASTA with .fai
 ";
 
 fn arg(args: &[String], key: &str) -> Option<String> {
@@ -191,7 +197,26 @@ fn preflight(inputs: &[&str], reference: Option<&str>, out: &str) {
             need(r, "reference FASTA");
             need(&format!("{r}.fai"), "reference FASTA index (.fai)");
         }
-        None => errors::fail("BW-E017", "--reference REF.fa is needed (GRCh38 FASTA with .fai)"),
+        // without --reference the built-in GRCh38 pack is used (also for CRAM: src/refseq.rs); the
+        // input must be aligned to GRCh38
+        None => {
+            for p in inputs.iter().filter(|p| { let l = p.to_ascii_lowercase(); l.ends_with(".bam") || l.ends_with(".cram") }) {
+                let contigs = match reads::contigs(p, None) {
+                    Ok(c) => c,
+                    Err(e) if e.to_string().starts_with("BW-E019") => errors::fail("BW-E019", e.to_string().trim_start_matches("BW-E019 ")),
+                    Err(_) => continue,
+                };
+                {
+                    for (c, l) in refseq::GRCH38 {
+                        if let Some((n, have)) = contigs.iter().find(|x| x.0 == c || x.0 == c.trim_start_matches("chr")) {
+                            if *have != l {
+                                errors::fail("BW-E019", &format!("{p}: {n} has {have} bp, GRCh38 {c} has {l} bp: the input is aligned to another assembly; give --reference with that FASTA"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     if let Some(dir) = std::path::Path::new(out).parent().filter(|d| !d.as_os_str().is_empty()) {
         if let Err(e) = std::fs::create_dir_all(dir) {
@@ -254,7 +279,7 @@ fn cmd_run(args: &[String]) -> io::Result<()> {
                                "regions": arg(args, "--regions").unwrap_or("built-in gene regions".into()), "calling_padding": 200,
                                "trace": arg(args, "--trace")}),
             inputs,
-            reference.as_deref().map(|r| serde_json::json!({"fasta": runlog::file_info(r), "fai": runlog::file_info(&format!("{r}.fai"))})).unwrap_or_default(),
+            reference.as_deref().map(|r| serde_json::json!({"fasta": runlog::file_info(r), "fai": runlog::file_info(&format!("{r}.fai"))})).unwrap_or_else(refseq::pack_info),
         );
     }
     // paired FASTQ: R1 R2 OUTPREFIX -> the reads of BRCA1/BRCA2 are aligned to OUTPREFIX.bam first
@@ -266,7 +291,8 @@ fn cmd_run(args: &[String]) -> io::Result<()> {
     let fq_bam;
     let (input, prefix) = match pos.as_slice() {
         [a, b, p, ..] if is_fq(a) && is_fq(b) => {
-            let reference = reference.as_deref().ok_or_else(|| io::Error::other("--reference REF.fa is needed"))?;
+            let reference = refseq::choose(reference.clone());
+            let reference = reference.as_str();
             let regions = read_bed(&arg(args, "--regions").unwrap_or_else(|| "assets/brca12_regions.bed".into()))?;
             if let Some(dir) = std::path::Path::new(p.as_str()).parent() {
                 if !dir.as_os_str().is_empty() { std::fs::create_dir_all(dir)?; }
@@ -279,7 +305,7 @@ fn cmd_run(args: &[String]) -> io::Result<()> {
             (fq_bam.as_str(), p.as_str())
         }
         [i, p, ..] => (i.as_str(), p.as_str()),
-        _ => return Err(io::Error::other("usage: brca12-wgs INPUT.bam|INPUT.cram OUTPREFIX --reference REF.fa  or  brca12-wgs R1.fastq.gz R2.fastq.gz OUTPREFIX --reference REF.fa")),
+        _ => return Err(io::Error::other("usage: brca12-wgs INPUT.bam|INPUT.cram OUTPREFIX [--reference REF.fa]  or  brca12-wgs R1.fastq.gz R2.fastq.gz OUTPREFIX")),
     };
     let exons_bed = read_bed(&arg(args, "--exons").unwrap_or_else(|| "assets/brca12_exons.bed".into()))?;
     let regions = read_bed(&arg(args, "--regions").unwrap_or_else(|| "assets/brca12_regions.bed".into()))?;
@@ -302,10 +328,20 @@ fn cmd_run(args: &[String]) -> io::Result<()> {
     Ok(())
 }
 
+/// `build-refpack GRCh38.fa OUT.pack.gz`: the built-in reference pack (src/refseq.rs)
+fn cmd_build_refpack(args: &[String]) -> io::Result<()> {
+    let (Some(r), Some(o)) = (args.first(), args.get(1)) else {
+        return Err(io::Error::other("usage: brca12-wgs build-refpack GRCh38.fa OUT.pack.gz [--regions BED]"));
+    };
+    let regions = read_bed(&arg(args, "--regions").unwrap_or_else(|| "assets/brca12_regions.bed".into()))?;
+    rayon::ThreadPoolBuilder::new().build_global().ok();
+    fastq::build_refpack(r, &regions, o)
+}
+
 fn cmd_call(args: &[String]) -> io::Result<()> {
     let input = args.first().cloned().ok_or_else(|| io::Error::other("input BAM/CRAM missing"))?;
     let out = args.get(1).cloned().ok_or_else(|| io::Error::other("output VCF missing"))?;
-    let reference = arg(args, "--reference").ok_or_else(|| io::Error::other("--reference REF.fa is needed"))?;
+    let reference = refseq::choose(arg(args, "--reference"));
     let pad: u64 = arg(args, "--padding").and_then(|v| v.parse().ok()).unwrap_or(200);
     let regions = read_bed(&arg(args, "--regions").unwrap_or_else(|| "assets/brca12_regions.bed".into()))?;
     let sample = arg(args, "--sample").unwrap_or_else(|| {
@@ -318,7 +354,7 @@ fn cmd_call(args: &[String]) -> io::Result<()> {
     for (c, s, e) in &regs {
         calls.extend(caller::call_region(&input, &reference, c, *s, *e, &caller::DEFAULT)?);
     }
-    let contigs = reads::contigs(&input, Some(&reference))?;
+    let contigs = reads::contigs(&input, refseq::for_reads(&reference))?;
     caller::write_vcf(&out, &sample, &contigs, &calls)?;
     eprintln!("brca12-wgs call: {} variants -> {out} ({:.1} s)", calls.len(), t0.elapsed().as_secs_f64());
     Ok(())
@@ -327,7 +363,7 @@ fn cmd_call(args: &[String]) -> io::Result<()> {
 /// HGVS c./p. and consequence for every allele of a VCF (validation against Ensembl VEP)
 fn cmd_annotate(args: &[String]) -> io::Result<()> {
     let input = args.first().cloned().ok_or_else(|| io::Error::other("input VCF missing"))?;
-    let reference = arg(args, "--reference").ok_or_else(|| io::Error::other("--reference REF.fa is needed"))?;
+    let reference = refseq::choose(arg(args, "--reference"));
     let txs = hgvs::Tx::load(&reference)?;
     println!("id\tchrom\tpos\tref\talt\tgene\texon\tintron\tconsequence\thgvs_c\thgvs_p");
     for line in io::BufReader::new(std::fs::File::open(&input)?).lines() {
@@ -366,7 +402,7 @@ fn cmd_exon_cnv(args: &[String]) -> io::Result<()> {
 /// structural-variant and insertion signatures of the gene regions as JSON (1.1 field names)
 fn cmd_sv(args: &[String]) -> io::Result<()> {
     let input = args.first().filter(|a| !a.starts_with("--")).cloned().ok_or_else(|| io::Error::other("input BAM/CRAM missing"))?;
-    let reference = arg(args, "--reference").ok_or_else(|| io::Error::other("--reference REF.fa is needed"))?;
+    let reference = refseq::choose(arg(args, "--reference"));
     let regions = read_bed(&arg(args, "--regions").unwrap_or_else(|| "assets/brca12_regions.bed".into()))?;
     let v = sv::signals(&input, &reference, &regions)?;
     println!("{}", serde_json::to_string_pretty(&v).map_err(io::Error::other)?);
@@ -433,6 +469,7 @@ fn main() {
         Some("annotate") => cmd_annotate(&args[1..]),
         Some("exon-cnv") => cmd_exon_cnv(&args[1..]),
         Some("sv") => cmd_sv(&args[1..]),
+        Some("build-refpack") => cmd_build_refpack(&args[1..]),
         Some("html") => cmd_html(&args[1..]),
         Some("mcp") => {
             mcp::run();

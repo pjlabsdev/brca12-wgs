@@ -316,13 +316,10 @@ pub fn call(p: &Panel, depths: &HashMap<String, Option<f64>>, alleles: Option<&H
 
 /// GC fraction of every exon +/- pad (the intervals of the depths) from the reference FASTA (.fai)
 pub fn gc(reference: &str, p: &Panel) -> io::Result<HashMap<String, f64>> {
-    let mut fa = noodles::fasta::io::indexed_reader::Builder::default().build_from_path(reference)?;
     let mut out = HashMap::new();
     for e in &p.exons {
-        let region: noodles::core::Region = format!("{}:{}-{}", e.chrom, e.start.saturating_sub(p.pad) + 1, e.end + p.pad).parse().map_err(io::Error::other)?;
-        let rec = fa.query(&region)?;
-        let seq = rec.sequence().as_ref();
-        let gc = seq.iter().filter(|b| matches!(b.to_ascii_uppercase(), b'G' | b'C')).count();
+        let seq = crate::refseq::fetch(reference, &e.chrom, e.start.saturating_sub(p.pad), e.end + p.pad)?;
+        let gc = seq.iter().filter(|b| matches!(b, b'G' | b'C')).count();
         if !seq.is_empty() {
             out.insert(e.name.clone(), gc as f64 / seq.len() as f64);
         }

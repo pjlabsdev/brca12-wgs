@@ -113,7 +113,6 @@ struct TPos {
 
 impl Tx {
     pub fn load(reference: &str) -> io::Result<Vec<Tx>> {
-        let mut fa = noodles::fasta::io::indexed_reader::Builder::default().build_from_path(reference)?;
         let mut out = vec![];
         for (gene, protein, chroms) in [("BRCA1", "NP_009225.1", ["chr17", "17"]), ("BRCA2", "NP_000050.3", ["chr13", "13"])] {
             let rows: Vec<Vec<&str>> =
@@ -135,12 +134,10 @@ impl Tx {
             let mut seq = None;
             let mut chrom = String::new();
             for c in chroms {
-                if let Ok(region) = format!("{c}:{lo}-{hi}").parse::<noodles::core::Region>() {
-                    if let Ok(r) = fa.query(&region) {
-                        seq = Some(r.sequence().as_ref().iter().map(|b| b.to_ascii_uppercase()).collect::<Vec<u8>>());
-                        chrom = c.to_string();
-                        break;
-                    }
+                if let Ok(s) = crate::refseq::fetch(reference, c, lo - 1, hi) {
+                    seq = Some(s);
+                    chrom = c.to_string();
+                    break;
                 }
             }
             let seq = seq.ok_or_else(|| crate::errors::err("BW-E019", format!("{gene}: chromosome not in the reference")))?;

@@ -115,7 +115,8 @@ pub fn header_text(path: &str, reference: Option<&str>) -> io::Result<String> {
 
 enum Rd {
     Bam(noodles::bam::io::Reader<noodles::bgzf::io::Reader<std::fs::File>>, noodles::bam::Index),
-    Cram(noodles::cram::io::Reader<std::fs::File>, noodles::cram::crai::Index),
+    /// the bool: read with the built-in reference (bases outside it are byte 0)
+    Cram(noodles::cram::io::Reader<std::fs::File>, noodles::cram::crai::Index, bool),
 }
 
 fn open(path: &str, reference: Option<&str>) -> io::Result<(Rd, noodles::sam::Header)> {
@@ -125,12 +126,17 @@ fn open(path: &str, reference: Option<&str>) -> io::Result<(Rd, noodles::sam::He
             Some(src) => fasta::Repository::new(fasta::repository::adapters::IndexedReader::new(
                 fasta::io::indexed_reader::Builder::default().build_from_path(src).map_err(err)?,
             )),
-            None => fasta::Repository::default(),
+            // no FASTA: the built-in GRCh38 reference, every contig of the header in full length
+            None => {
+                let header = cram::io::reader::Builder::default().build_from_path(path)?.read_header()?;
+                crate::refseq::cram_check(&header)?;
+                fasta::Repository::new(crate::refseq::CramRef::new(&header))
+            }
         };
         let mut rd = cram::io::reader::Builder::default().set_reference_sequence_repository(repo).build_from_path(path)?;
         let header = rd.read_header()?;
         let index = cram::fs::read_associated_index(path)?;
-        Ok((Rd::Cram(rd, index), header))
+        Ok((Rd::Cram(rd, index, reference.is_none()), header))
     } else {
         use noodles::bam;
         let mut rd = bam::io::reader::Builder::default().build_from_path(path)?;
@@ -153,6 +159,16 @@ fn with_reader(path: &str, reference: Option<&str>, f: &mut dyn FnMut(&noodles::
 
 /// Hand every record overlapping `region` ("chr17:43044295-43170327", 1-based inclusive) to `f`.
 pub fn fetch(path: &str, reference: Option<&str>, region: &str, f: &mut dyn FnMut(&Read)) -> io::Result<u64> {
+    fetch_with(path, reference, region, false, f)
+}
+
+/// as `fetch`, for depth only (positions, CIGAR, flags, MAPQ): a CRAM read with the built-in
+/// reference may lie outside it there; its bases are unknown and must not be used
+pub fn fetch_depth(path: &str, reference: Option<&str>, region: &str, f: &mut dyn FnMut(&Read)) -> io::Result<u64> {
+    fetch_with(path, reference, region, true, f)
+}
+
+fn fetch_with(path: &str, reference: Option<&str>, region: &str, depth_only: bool, f: &mut dyn FnMut(&Read)) -> io::Result<u64> {
     let (rd, header) = open(path, reference)?;
     let tid_of = |id: Option<usize>| id.map(|i| i as i32).unwrap_or(-1);
     let region: noodles::core::Region = region.parse().map_err(err)?;
@@ -168,11 +184,16 @@ pub fn fetch(path: &str, reference: Option<&str>, region: &str, f: &mut dyn FnMu
                 }
             }
         }
-        Rd::Cram(mut rd, index) => {
+        Rd::Cram(mut rd, index, builtin) => {
             for r in rd.query(&header, &index, &region)?.records() {
                 let r = r?;
                 let buf = RecordBuf::try_from_alignment_record(&header, &r)?;
                 if let Some(read) = convert(&buf, &tid_of) {
+                    // safety net: bases from outside the built-in reference are never used
+                    if builtin && !depth_only && read.seq.contains(&0) {
+                        let chrom = header.reference_sequences().get_index(read.tid.max(0) as usize).map(|(n, _)| n.to_string()).unwrap_or_default();
+                        return Err(crate::errors::err("BW-E017", format!("{path}: a read at {chrom}:{} lies outside the GRCh38 part built into the program; give --reference with the FASTA the CRAM was compressed with", read.start + 1)));
+                    }
                     n += 1;
                     f(&read);
                 }

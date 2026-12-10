@@ -24,14 +24,16 @@ Version 1.x, the Nextflow pipeline with exome, panel and amplicon support, stays
 Each release carries `brca12-wgs-2-macos.zip`, `brca12-wgs-2-linux-x86_64.zip` and
 `brca12-wgs-2-windows-x86_64.zip`, always also at
 `https://github.com/pjlabsdev/brca12-wgs/releases/latest/download/<name>`. Unpack, then start
-`brca12-wgs-start.command` (macOS, Linux) or `brca12-wgs-start.bat` (Windows). On the first start drag
-the GRCh38 FASTA (with `.fai`) into the window, then a BAM, CRAM or the two FASTQ files. Results go
+`brca12-wgs-start.command` (macOS, Linux) or `brca12-wgs-start.bat` (Windows). Drag a BAM, CRAM or the
+two FASTQ files into the window. No reference genome is needed: the part of GRCh38 the analysis
+reads is built into the program, also for CRAM. Results go
 to `Downloads/brca12-wgs-<sample>`. Nothing is uploaded. By hand:
 
 ```bash
-brca12-wgs sample.cram out/sample --reference GRCh38.fa
-brca12-wgs R1.fastq.gz R2.fastq.gz out/sample --reference GRCh38.fa --threads 8
-brca12-wgs call sample.bam calls.vcf --reference GRCh38.fa      # small variants only
+brca12-wgs sample.bam out/sample
+brca12-wgs R1.fastq.gz R2.fastq.gz out/sample --threads 8
+brca12-wgs sample.cram out/sample
+brca12-wgs call sample.bam calls.vcf                            # small variants only
 ```
 
 From source: `cargo build --release`. Manual: [docs/manual](docs/manual/README.md);

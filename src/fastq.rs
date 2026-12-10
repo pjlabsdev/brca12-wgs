@@ -65,15 +65,16 @@ fn kmers(s: &[u8], mut f: impl FnMut(u64)) {
     }
 }
 
-fn read_fasta_region(fa: &mut noodles::fasta::io::IndexedReader<noodles::fasta::io::BufReader<std::fs::File>>, chrom: &str, s: u64, e: u64) -> io::Result<Vec<u8>> {
-    let region: noodles::core::Region = format!("{chrom}:{}-{e}", s + 1).parse().map_err(io::Error::other)?;
-    Ok(fa.query(&region)?.sequence().as_ref().iter().map(|b| b.to_ascii_uppercase()).collect())
-}
 
 /// gene regions +/- 250 kb (+/- 2 kb with BRCA12_SV_FLANK=0) and the exon CNV control windows, merged per chromosome
 pub fn targets(reference: &str, regions: &[(String, u64, u64, String)], lengths: &[(String, u64)]) -> io::Result<Vec<Target>> {
+    targets_with_flank(reference, regions, lengths, crate::sv::sv_flank())
+}
+
+/// the targets for a given search window of large deletions (`build-refpack` needs both target sets)
+pub fn targets_with_flank(reference: &str, regions: &[(String, u64, u64, String)], lengths: &[(String, u64)], sv_flank: i64) -> io::Result<Vec<Target>> {
     // the gene regions +/- 2 kb, or +/- the search window of large deletions (sv::sv_flank) when wider
-    let fl = FLANK.max(crate::sv::sv_flank().max(0) as u64);
+    let fl = FLANK.max(sv_flank.max(0) as u64);
     let mut iv: Vec<(String, u64, u64)> = regions.iter().map(|(c, s, e, _)| (c.clone(), s.saturating_sub(fl), e + fl)).collect();
     for (_, c, s, e) in exon_cnv::panel().controls {
         iv.push((c, s.saturating_sub(500), e + 500));
@@ -88,10 +89,9 @@ pub fn targets(reference: &str, regions: &[(String, u64, u64, String)], lengths:
             _ => merged.push((c, s, e)),
         }
     }
-    let mut fa = noodles::fasta::io::indexed_reader::Builder::default().build_from_path(reference)?;
     merged
         .into_iter()
-        .map(|(c, s, e)| Ok(Target { name: format!("{c}:{}-{e}", s + 1), seq: read_fasta_region(&mut fa, &c, s, e)?, chrom: c, start: s }))
+        .map(|(c, s, e)| Ok(Target { name: format!("{c}:{}-{e}", s + 1), seq: crate::refseq::fetch(reference, &c, s, e)?, chrom: c, start: s }))
         .collect()
 }
 
@@ -138,6 +138,28 @@ pub fn scan_reference(reference: &str, targets: &[Target]) -> io::Result<Scan> {
     }
     // cache: a checksum of the target k-mers identifies the target set
     let sig: u64 = target.keys().fold(0u64, |a, k| a.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15))) ^ 0x2;
+    // built-in reference: the unique 31-mers from the bits of the pack, the decoys of this target set
+    if crate::refseq::is_builtin(reference) {
+        let p = crate::refseq::pack();
+        let decoys = p.decoys.iter().find(|d| d.0 == sig).map(|d| d.1.clone()).ok_or_else(|| {
+            crate::errors::err("BW-E019", "the built-in reference has no decoys for these FASTQ targets (other regions or BRCA12_SV_FLANK than 0 or the default); give --reference GRCh38.fa")
+        })?;
+        let mut unique = AHashSet::new();
+        for t in targets {
+            let Some(i) = p.segs.iter().position(|(c, s, q)| c == &t.chrom && *s <= t.start && t.start + t.seq.len() as u64 <= s + q.len() as u64) else {
+                return Err(crate::errors::err("BW-E019", format!("{} is not in the built-in reference", t.name)));
+            };
+            let (off, bits) = ((t.start - p.segs[i].1) as usize, &p.unique_bits[i]);
+            kmers_at(&t.seq, |o, k| {
+                let j = off + o;
+                if bits[j / 8] >> (j % 8) & 1 == 1 {
+                    unique.insert(k);
+                }
+            });
+        }
+        eprintln!("brca12-wgs: unique k-mers and decoys from the built-in reference");
+        return Ok(Scan { unique, decoys });
+    }
     let cache = format!("{reference}.brca12-kmers");
     if let Ok(bytes) = std::fs::read(&cache) {
         let u = |i: usize| u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
@@ -725,30 +747,21 @@ fn write_bam(path: &str, contigs: &[(String, u64)], recs: &[Rec]) -> io::Result<
 /// extract, align and write OUTPREFIX.bam from paired FASTQ; returns the BAM path
 pub fn to_bam(r1: &str, r2: &str, reference: &str, regions: &[(String, u64, u64, String)], prefix: &str, threads: usize) -> io::Result<String> {
     let t0 = std::time::Instant::now();
-    let contigs: Vec<(String, u64)> = std::fs::read_to_string(format!("{reference}.fai"))
-        .map_err(|e| io::Error::other(format!("{reference}.fai: {e}")))?
-        .lines()
-        .filter_map(|l| {
-            let f: Vec<&str> = l.split('\t').collect();
-            Some((f.first()?.to_string(), f.get(1)?.parse().ok()?))
-        })
-        .collect();
+    let contigs: Vec<(String, u64)> = crate::refseq::contigs(reference)?;
     let tids: AHashMap<String, usize> = contigs.iter().enumerate().map(|(i, c)| (c.0.clone(), i)).collect();
     let names: Vec<String> = contigs.iter().map(|c| c.0.clone()).collect();
     let tg = targets(reference, regions, &contigs)?;
     let scan = scan_reference(reference, &tg)?;
     let uniq = scan.unique;
     // decoys (paralogs elsewhere) join the alignment panel, so that their reads find their own locus
-    let decoy_seqs: Vec<(String, Vec<u8>)> = {
-        let mut fa = noodles::fasta::io::indexed_reader::Builder::default().build_from_path(reference)?;
-        scan.decoys
-            .iter()
-            .map(|(c, s, e)| {
-                let len = contigs.iter().find(|x| &x.0 == c).map(|x| x.1).unwrap_or(*e);
-                Ok((format!("decoy|{c}:{}-{}", s + 1, (*e).min(len)), read_fasta_region(&mut fa, c, *s, (*e).min(len))?))
-            })
-            .collect::<io::Result<_>>()?
-    };
+    let decoy_seqs: Vec<(String, Vec<u8>)> = scan
+        .decoys
+        .iter()
+        .map(|(c, s, e)| {
+            let len = contigs.iter().find(|x| &x.0 == c).map(|x| x.1).unwrap_or(*e);
+            Ok((format!("decoy|{c}:{}-{}", s + 1, (*e).min(len)), crate::refseq::fetch(reference, c, *s, (*e).min(len))?))
+        })
+        .collect::<io::Result<_>>()?;
     let decoy_bp: usize = decoy_seqs.iter().map(|d| d.1.len()).sum();
     eprintln!("brca12-wgs: {} targets, {} unique 31-mers, {} decoy loci ({} kb) ({:.0} s)", tg.len(), uniq.len(), decoy_seqs.len(), decoy_bp / 1000, t0.elapsed().as_secs_f64());
     // own aligner (from hla-wgs): targets first, then the decoys
@@ -866,4 +879,101 @@ pub fn to_bam(r1: &str, r2: &str, reference: &str, regions: &[(String, u64, u64,
     write_bam(&path, &contigs, &recs)?;
     std::io::stderr().flush().ok();
     Ok(path)
+}
+
+/// `brca12-wgs build-refpack REF.fa OUT.pack.gz`: the built-in reference pack (src/refseq.rs) from a
+/// GRCh38 FASTA: contig table, the windows of both FASTQ target sets (default search window of large
+/// deletions and BRCA12_SV_FLANK=0) with their decoys, the uniqueness of every 31-mer of these
+/// windows in the whole reference, and the decoys per target set
+pub fn build_refpack(reference: &str, regions: &[(String, u64, u64, String)], out: &str) -> io::Result<()> {
+    let contigs = crate::refseq::contigs(reference)?;
+    let len = |c: &str| contigs.iter().find(|x| x.0 == c).map(|x| x.1).unwrap_or(0);
+    let mut sets = vec![];
+    for flank in [crate::sv::DEFAULT_SV_FLANK, 0] {
+        let tg = targets_with_flank(reference, regions, &contigs, flank)?;
+        let scan = scan_reference(reference, &tg)?;
+        let mut target: AHashSet<u64> = AHashSet::new();
+        for t in &tg {
+            kmers(&t.seq, |k| {
+                target.insert(k);
+            });
+        }
+        let sig: u64 = target.iter().fold(0u64, |a, k| a.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15))) ^ 0x2;
+        eprintln!("brca12-wgs build-refpack: flank {flank}: {} targets, {} unique 31-mers, {} decoy loci", tg.len(), scan.unique.len(), scan.decoys.len());
+        sets.push((sig, tg, scan));
+    }
+    // windows: the targets of both sets and every decoy locus, merged per chromosome
+    let mut iv: Vec<(String, u64, u64)> = vec![];
+    for (_, tg, scan) in &sets {
+        // 10 kb more around the gene windows: reads at the border of the search window of large
+        // deletions (gene +/- 250 kb) are known in full, also in CRAM files read without FASTA
+        iv.extend(tg.iter().map(|t| (t.chrom.clone(), t.start.saturating_sub(CRAM_MARGIN), (t.start + t.seq.len() as u64 + CRAM_MARGIN).min(len(&t.chrom)))));
+        iv.extend(scan.decoys.iter().map(|(c, s, e)| (c.clone(), *s, (*e).min(len(c)))));
+    }
+    iv.sort();
+    let mut merged: Vec<(String, u64, u64)> = vec![];
+    for (c, s, e) in iv {
+        match merged.last_mut() {
+            Some(m) if m.0 == c && s <= m.2 => m.2 = m.2.max(e),
+            _ => merged.push((c, s, e)),
+        }
+    }
+    // MD5 of every contig (uppercase), for the check of CRAM headers (M5)
+    let md5 = contig_md5(reference, &contigs)?;
+    let unique: AHashSet<u64> = sets.iter().flat_map(|x| x.2.unique.iter().copied()).collect();
+    let mut segs = vec![];
+    let mut bits_all = vec![];
+    for (c, s, e) in merged {
+        let seq = crate::refseq::fetch(reference, &c, s, e)?;
+        let mut bits = vec![0u8; seq.len().div_ceil(8)];
+        kmers_at(&seq, |o, k| {
+            if unique.contains(&k) {
+                bits[o / 8] |= 1 << (o % 8);
+            }
+        });
+        segs.push((c, s, seq));
+        bits_all.push(bits);
+    }
+    let name = std::path::Path::new(reference).file_name().and_then(|n| n.to_str()).unwrap_or(reference);
+    let pack = crate::refseq::Pack {
+        source: format!("{name} (GRCh38), built by brca12-wgs {}", env!("CARGO_PKG_VERSION")),
+        contigs,
+        md5,
+        segs,
+        unique_bits: bits_all,
+        decoys: sets.into_iter().map(|(sig, _, scan)| (sig, scan.decoys)).collect(),
+    };
+    let mut gz = flate2::write::GzEncoder::new(vec![], flate2::Compression::best());
+    gz.write_all(&pack.encode())?;
+    let bytes = gz.finish()?;
+    std::fs::write(out, &bytes)?;
+    let bp: usize = pack.segs.iter().map(|x| x.2.len()).sum();
+    eprintln!("brca12-wgs build-refpack: {} windows, {bp} bp, {} contigs -> {out} ({} bytes)", pack.segs.len(), pack.contigs.len(), bytes.len());
+    Ok(())
+}
+
+const CRAM_MARGIN: u64 = 10_000;
+
+/// MD5 of every contig of a FASTA, uppercase without line breaks (the M5 tag of SAM headers)
+fn contig_md5(reference: &str, contigs: &[(String, u64)]) -> io::Result<Vec<[u8; 16]>> {
+    use md5::{Digest, Md5};
+    let mut by_name: AHashMap<String, [u8; 16]> = AHashMap::new();
+    let file = BufReader::with_capacity(1 << 22, std::fs::File::open(reference)?);
+    let (mut name, mut h) = (String::new(), Md5::new());
+    for line in file.split(b'\n') {
+        let line = line?;
+        if let Some(rest) = line.strip_prefix(b">") {
+            if !name.is_empty() {
+                by_name.insert(std::mem::take(&mut name), h.finalize_reset().into());
+            }
+            name = String::from_utf8_lossy(rest).split_whitespace().next().unwrap_or("").to_string();
+        } else {
+            let up: Vec<u8> = line.iter().filter(|b| !b.is_ascii_whitespace()).map(|b| b.to_ascii_uppercase()).collect();
+            h.update(&up);
+        }
+    }
+    if !name.is_empty() {
+        by_name.insert(name, h.finalize_reset().into());
+    }
+    contigs.iter().map(|(c, _)| by_name.get(c).copied().ok_or_else(|| io::Error::other(format!("{c}: not in {reference}")))).collect()
 }
