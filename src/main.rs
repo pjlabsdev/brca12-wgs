@@ -159,6 +159,7 @@ fn cmd_exons(args: &[String]) -> io::Result<()> {
 fn cmd_readqc(args: &[String]) -> io::Result<()> {
     let input = args.first().filter(|a| !a.starts_with("--")).cloned().ok_or_else(|| io::Error::other("input BAM/CRAM missing"))?;
     let reference = arg(args, "--reference");
+    guard37(&input, reference.as_deref());
     let pad: u64 = arg(args, "--padding").and_then(|v| v.parse().ok()).unwrap_or(200);
     let mut regs: Vec<(String, u64, u64)> = read_bed(&arg(args, "--regions").unwrap_or_else(|| "assets/brca12_regions.bed".into()))?
         .into_iter()
@@ -336,6 +337,14 @@ fn cmd_run(args: &[String]) -> io::Result<()> {
     Ok(())
 }
 
+/// GRCh37 input in a single step (call, sv, readqc, exon-cnv): the reads are lifted to GRCh38, so
+/// the sequence comes from the built-in GRCh38 pack, as in `run`; a FASTA given only decodes CRAM
+fn guard37(input: &str, reference: Option<&str>) {
+    if lift::input_is37(input, reference) {
+        refseq::force_builtin();
+    }
+}
+
 /// `build-refpack GRCh38.fa OUT.pack.gz`: the built-in reference pack (src/refseq.rs)
 fn cmd_build_refpack(args: &[String]) -> io::Result<()> {
     let (Some(r), Some(o)) = (args.first(), args.get(1)) else {
@@ -355,6 +364,7 @@ fn cmd_call(args: &[String]) -> io::Result<()> {
     let input = args.first().cloned().ok_or_else(|| io::Error::other("input BAM/CRAM missing"))?;
     let out = args.get(1).cloned().ok_or_else(|| io::Error::other("output VCF missing"))?;
     let reference = refseq::choose(arg(args, "--reference"));
+    guard37(&input, refseq::for_reads(&reference));
     let pad: u64 = arg(args, "--padding").and_then(|v| v.parse().ok()).unwrap_or(200);
     let regions = read_bed(&arg(args, "--regions").unwrap_or_else(|| "assets/brca12_regions.bed".into()))?;
     let sample = arg(args, "--sample").unwrap_or_else(|| {
@@ -399,6 +409,7 @@ fn cmd_annotate(args: &[String]) -> io::Result<()> {
 fn cmd_exon_cnv(args: &[String]) -> io::Result<()> {
     let input = args.first().filter(|a| !a.starts_with("--")).cloned().ok_or_else(|| io::Error::other("input BAM/CRAM missing"))?;
     let p = exon_cnv::panel();
+    guard37(&input, arg(args, "--reference").as_deref());
     let d = exon_cnv::depths(&input, arg(args, "--reference").as_deref(), &p)?;
     if args.iter().any(|a| a == "--depths-only") {
         let mut keys: Vec<&String> = d.keys().collect();
@@ -416,6 +427,7 @@ fn cmd_exon_cnv(args: &[String]) -> io::Result<()> {
 fn cmd_sv(args: &[String]) -> io::Result<()> {
     let input = args.first().filter(|a| !a.starts_with("--")).cloned().ok_or_else(|| io::Error::other("input BAM/CRAM missing"))?;
     let reference = refseq::choose(arg(args, "--reference"));
+    guard37(&input, refseq::for_reads(&reference));
     let regions = read_bed(&arg(args, "--regions").unwrap_or_else(|| "assets/brca12_regions.bed".into()))?;
     let v = sv::signals(&input, &reference, &regions)?;
     println!("{}", serde_json::to_string_pretty(&v).map_err(io::Error::other)?);

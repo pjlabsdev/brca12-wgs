@@ -168,7 +168,8 @@ pub fn region_stats(path: &str, reference: Option<&str>, regions: &[(String, u64
                 let region: noodles::core::Region = format!("{chrom}:{ref_start}-{}", end + pad).parse().map_err(io::Error::other)?;
                 Some(rd.query(&region)?.sequence().as_ref().to_vec())
             }
-            None => None,
+            // no FASTA: the built-in pack (records without NM, e.g. some CRAM files)
+            None => crate::refseq::fetch(crate::refseq::BUILTIN, chrom, ref_start - 1, end + pad).ok(),
         };
         reads::fetch(path, reference, &format!("{chrom}:{beg}-{end}"), &mut |r: &Read| {
             // is_in_regions: pos < end and alignment end >= begin; unmapped records span one base

@@ -81,6 +81,11 @@ pub fn pos37(chrom: &str, p: u64) -> Option<u64> {
 /// e.g. chr17:41.38-41.47 Mb right of BRCA1), so every containing block is looked at: the block with
 /// offset `prefer` (the one the read itself was fetched in) wins, otherwise the longest one
 pub fn pos37_near(chrom: &str, p: u64, prefer: Option<i64>) -> Option<u64> {
+    block37_near(chrom, p, prefer).map(|(s37, _, s38)| p - s37 + s38)
+}
+
+/// the chain block (GRCh37 start, end, GRCh38 start) that places GRCh37 position p (see pos37_near)
+fn block37_near(chrom: &str, p: u64, prefer: Option<i64>) -> Option<(u64, u64, u64)> {
     let b = blocks().get(chrom)?;
     let n = b.by37.partition_point(|x| x.0 <= p);
     let mut best: Option<(u64, u64, u64)> = None;
@@ -89,13 +94,27 @@ pub fn pos37_near(chrom: &str, p: u64, prefer: Option<i64>) -> Option<u64> {
             continue;
         }
         if prefer == Some(s38 as i64 - s37 as i64) {
-            return Some(p - s37 + s38);
+            return Some((s37, e37, s38));
         }
         if best.is_none_or(|(bs, be, _)| e37 - s37 > be - bs) {
             best = Some((s37, e37, s38));
         }
     }
-    best.map(|(s37, _, s38)| p - s37 + s38)
+    best
+}
+
+/// reference length of a CIGAR string (M, D, N, =, X)
+fn cigar_ref_len(cigar: &str) -> Option<u64> {
+    let (mut n, mut len) = (0u64, 0u64);
+    for c in cigar.bytes() {
+        match c {
+            b'0'..=b'9' => n = n * 10 + (c - b'0') as u64,
+            b'M' | b'D' | b'N' | b'=' | b'X' => (len, n) = (len + n, 0),
+            b'I' | b'S' | b'H' | b'P' => n = 0,
+            _ => return None,
+        }
+    }
+    Some(len)
 }
 
 static DROPPED: AtomicU64 = AtomicU64::new(0);
@@ -153,7 +172,12 @@ pub fn read(r: &Read, names: &[String], b37s: u64, b37e: u64, off: i64) -> Optio
                 let f: Vec<&str> = e.split(',').collect();
                 let c = canon(f.first()?);
                 let q = f.get(1)?.parse::<u64>().ok()?.checked_sub(1)?;
-                let p = pos37_near(&c, q, Some(off))? as i64;
+                // the whole supplementary alignment must lie in one block, as a read record must
+                let (bs, be, b38) = block37_near(&c, q, Some(off))?;
+                if q + cigar_ref_len(f.get(3)?)? > be {
+                    return None;
+                }
+                let p = (q - bs + b38) as i64;
                 // a close part in another block is left out, as a close mate there is
                 if rc.as_deref() == Some(c.as_str()) && (q as i64 - r.start as i64).abs() < MATE_NEAR && p - q as i64 != off {
                     return None;
@@ -199,6 +223,7 @@ mod tests {
         assert_eq!(pos37("chr13", 32_889_213), Some(32_315_076));
         // overlapping blocks: the long block starting at 41400511 contains it (a later short one does not)
         assert_eq!(pos37("chr17", 41_466_331), Some(43_388_963));
+        assert_eq!(cigar_ref_len("5S20M3I10M2D7M4H"), Some(39));
         let p = pieces("chr17", 43_044_294, 43_170_327);
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].0, 41_196_311);

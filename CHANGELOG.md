@@ -9,9 +9,9 @@
   31-mers of these windows occur once in the whole genome, and names, lengths and MD5 of all 2580
   contigs). `--reference` stays possible and gives the same result: all result files of the 7 GIAB
   BAMs and FASTQ pairs are byte-identical with and without `--reference` and with v2.0.0, and of 7
-  GIAB CRAMs with and without `--reference`. CRAM is read through noodles-cram 0.102.0 with one
-  change (`vendor/noodles-cram/PATCH.md`: a slice whose reference contains unknown bases is not
-  checked by MD5); the CRAM header must match GRCh38 (length and M5), slices inside the built-in part
+  GIAB CRAMs with and without `--reference`. CRAM is read through noodles-cram 0.102.0 with two
+  changes (`vendor/noodles-cram/PATCH.md`: a slice whose reference contains unknown bases is not
+  checked by MD5, and a substitution on an unknown base stays unknown); the CRAM header must match GRCh38 (length and M5), slices inside the built-in part
   are checked, and a read whose bases would come from outside it stops the run (BW-E017) except for
   the chromosome-wide depth baseline. A BAM or CRAM of another assembly is refused (BW-E019). The
   start files no longer ask for a reference; the MCP tool `run_start` takes `reference` as optional.
@@ -22,7 +22,15 @@
   `input.lift`). A GRCh37 CRAM is read without FASTA too (hs37d5 windows and the hs37d5/hg19 contig
   tables with MD5 in the pack, 1.29 MB in all). Limit: to the right of BRCA1 GRCh38 has about 75 kb
   that GRCh37 lacks, so the search for large deletions there sees fewer reads. `BRCA12_LIFT37=0`
-  refuses GRCh37 as before.
+  refuses GRCh37 as before. The single steps `call`, `sv`, `readqc` and `exon-cnv` take the
+  sequence from the built-in pack for GRCh37 input as `run` does, the read QC too when
+  `--reference` names a GRCh37 FASTA (stopped before with hs37d5 names), and positions in chain
+  blocks that overlap in GRCh37 (chr17:41.38-41.47 Mb) are placed through every containing block;
+  a supplementary alignment must lie whole in one block. HG00096 GRCh37 BRCA slices: all result
+  files equal with and without `--reference`.
+- Read QC without `--reference`: records without NM (CRAM written by samtools stores none) get
+  their edit distance from the built-in pack, as with `--reference`. HG00096 GRCh38 CRAM slice:
+  error rate 0 before, now 0.00416 = the same file as BAM with NM; all other result files equal.
 
 ## 2.0.0 (2026-12-10)
 
