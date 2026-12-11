@@ -24,7 +24,14 @@ and PREFIX.json name the input assembly. Both genes lie each inside one block (B
 BRCA2 -574,137 bp), so the genes, exons and calling regions are lifted whole. **Limit:** to the right
 of BRCA1 (GRCh38 chr17:43.22-43.30 Mb) GRCh38 has about 75 kb of sequence GRCh37 lacks, and several
 small gaps; there the search for large deletions from read pairs and split reads (gene +/- 250 kb)
-sees no reads or only pieces for GRCh37 input. A CRAM file on GRCh37 is read with the built-in GRCh37
+sees no reads or only pieces for GRCh37 input. A pair whose two reads lay close together in GRCh37
+but fall into two blocks is left out (`input.lift.pairs_split_by_block_border`), since in GRCh38 it
+would look like a deletion. Measured on the 7 GIAB samples (HG001-HG007), aligned once to GRCh38 and
+once to GRCh37 (hg19) from the same FASTQ: the same result per gene, every small variant of the
+GRCh38 run found again with the same genotype and filter; extra in GRCh37 only 0 to 7 variants
+upstream of BRCA1 (chr17:43,128,190-43,153,628, outside the exons: reads of the copy GRCh37 lacks),
+and on every sample deletion signals between 43.23 and 43.32 Mb (pairs already discordant in
+GRCh37). Treat findings in chr17:43.12-43.33 Mb from GRCh37 data with care. A CRAM file on GRCh37 is read with the built-in GRCh37
 windows (header checked against hs37d5 and hg19, length and M5). FASTQ input does not depend on any
 assembly. `BRCA12_LIFT37=0` refuses GRCh37 input as before.
 

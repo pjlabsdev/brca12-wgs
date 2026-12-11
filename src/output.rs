@@ -603,7 +603,7 @@ fn input_info(r: &Run) -> Value {
     if crate::lift::input_is37(r.input, r.reference) {
         let (lifted, left_out) = crate::lift::counts();
         v["assembly"] = json!("GRCh37");
-        v["lift"] = json!({"to": "GRCh38", "chain": "UCSC hg38ToHg19, ungapped blocks on chr13 and chr17", "reads_lifted": lifted, "reads_left_out": left_out});
+        v["lift"] = json!({"to": "GRCh38", "chain": "UCSC hg38ToHg19, ungapped blocks on chr13 and chr17", "reads_lifted": lifted, "reads_left_out": left_out, "pairs_split_by_block_border": crate::lift::mates_kept()});
         crate::runlog::decision("read", "input", "GRCh37 reads lifted", "reads across a border of the chain blocks are left out", json!({"reads_lifted": lifted, "reads_left_out": left_out}));
     } else {
         v["assembly"] = json!("GRCh38");

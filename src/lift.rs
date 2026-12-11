@@ -82,6 +82,14 @@ pub fn pos37(chrom: &str, p: u64) -> Option<u64> {
 
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static LIFTED: AtomicU64 = AtomicU64::new(0);
+static MATE_KEPT: AtomicU64 = AtomicU64::new(0);
+/// a mate closer than this in GRCh37 counts as close
+const MATE_NEAR: i64 = 2_000;
+
+/// read records left out because their close mate lay in another block
+pub fn mates_kept() -> u64 {
+    MATE_KEPT.load(Ordering::Relaxed)
+}
 
 /// reads lifted and reads left out (across a block border) so far
 pub fn counts() -> (u64, u64) {
@@ -100,7 +108,16 @@ pub fn read(r: &Read, names: &[String], b37s: u64, b37e: u64, off: i64) -> Optio
     x.end = (r.end as i64 + off) as u64;
     if r.mate_tid >= 0 && r.mate_start >= 0 {
         let mc = names.get(r.mate_tid as usize).map(|n| canon(n)).unwrap_or_default();
+        let near = r.mate_tid == r.tid && (r.mate_start - r.start as i64).abs() < MATE_NEAR;
         match pos37(&mc, r.mate_start as u64) {
+            // a pair that was close in GRCh37 but whose reads lie in two blocks (GRCh38 has
+            // sequence between them that GRCh37 lacks, right of BRCA1) would look like a
+            // deletion in GRCh38: both reads of such a pair are left out and counted
+            Some(p) if near && p as i64 - r.mate_start != off => {
+                LIFTED.fetch_sub(1, Ordering::Relaxed);
+                MATE_KEPT.fetch_add(1, Ordering::Relaxed);
+                return None;
+            }
             Some(p) => x.mate_start = p as i64,
             None => {
                 x.mate_tid = -1;
@@ -109,6 +126,7 @@ pub fn read(r: &Read, names: &[String], b37s: u64, b37e: u64, off: i64) -> Optio
         }
     }
     // SA: chrom,pos,strand,CIGAR,MAPQ,NM; entries outside every block are left out
+    let rc = names.get(r.tid as usize).map(|n| canon(n));
     x.sa = r.sa.as_ref().and_then(|sa| {
         let v: Vec<String> = sa
             .split(';')
@@ -116,7 +134,12 @@ pub fn read(r: &Read, names: &[String], b37s: u64, b37e: u64, off: i64) -> Optio
             .filter_map(|e| {
                 let f: Vec<&str> = e.split(',').collect();
                 let c = canon(f.first()?);
-                let p = pos37(&c, f.get(1)?.parse::<u64>().ok()?.checked_sub(1)?)?;
+                let q = f.get(1)?.parse::<u64>().ok()?.checked_sub(1)?;
+                let p = pos37(&c, q)? as i64;
+                // a close part in another block is left out, as a close mate there is
+                if rc.as_deref() == Some(c.as_str()) && (q as i64 - r.start as i64).abs() < MATE_NEAR && p - q as i64 != off {
+                    return None;
+                }
                 Some(format!("{c},{},{}", p + 1, f[2..].join(",")))
             })
             .collect();

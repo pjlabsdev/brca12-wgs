@@ -158,7 +158,8 @@ Schema `genome.brca12.v2`.
 
 `input.assembly` is the assembly of the input (`GRCh38`, or `GRCh37` for a hs37d5 or hg19 BAM/CRAM
 whose reads were lifted to GRCh38 while read; then `input.lift` gives `reads_lifted` and
-`reads_left_out`, the reads across a border of the chain blocks). All positions in the results are
+`reads_left_out`, the read records across a border of the chain blocks, counted per query, and
+`pairs_split_by_block_border`, read records left out because their close mate lay in another block). All positions in the results are
 GRCh38; every small variant also has its GRCh37 position.
 
 ```json
