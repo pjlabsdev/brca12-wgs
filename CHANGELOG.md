@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Result page, report and workflow page: the input line reads file · assembly · reference (built
+  in, or the FASTA given), the same in brca12-wgs, hla-wgs, kir-wgs and lpa-wgs; the workflow page
+  and the software report name GRCh37 input (lifted to GRCh38) and no longer ask for a reference.
 - Update in the program itself: `brca12-wgs update` downloads the newest release of this system from GitHub and replaces the program files in its folder (the reference and the results stay); `brca12-wgs update --check` only looks (exit code 10 = newer release). At the start of a run in a terminal the program asks (3 s at most, `[y/N]`) and after the update runs the same command again with the new version; without a terminal nothing is asked and nothing goes to the network. `BRCA12_NO_UPDATE=1` switches the check off. Before, only the start file could update. Manual page `docs/manual/update.md`. The result files are unchanged.
 - No reference genome needed, for BAM, CRAM and FASTQ: the part of GRCh38 (hs38d1) the analysis
   reads is built into the program (`assets/grch38_brca12.pack.gz`: gene regions +/- 250 kb

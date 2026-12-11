@@ -194,15 +194,19 @@ fn render_one(rep: &Value, de: bool) -> String {
     let mut files = rep["input"]["files"].as_array().map(|a| {
         a.iter().filter_map(|x| x.as_str()).map(|p| esc(std::path::Path::new(p).file_name().and_then(|n| n.to_str()).unwrap_or(p))).collect::<Vec<_>>().join(", ")
     }).unwrap_or_else(|| "–".into());
-    if rep["input"]["assembly"] == "GRCh37" {
-        files = format!("{files} · {}", t("GRCh37, auf GRCh38 umgerechnet", "GRCh37, lifted to GRCh38"));
-    }
+    // the same in all four tools: file · assembly · reference (built in, or the FASTA given)
+    let asm = if rep["input"]["assembly"] == "GRCh37" { t("GRCh37, auf GRCh38 umgerechnet", "GRCh37, lifted to GRCh38").to_string() } else { "GRCh38".to_string() };
+    let refname = match rep["input"]["reference"].as_str() {
+        Some(r) if !crate::refseq::is_builtin(r) => format!("{}: {}", t("Referenz", "reference"), esc(std::path::Path::new(r).file_name().and_then(|n| n.to_str()).unwrap_or(r))),
+        _ => t("Referenz: eingebaut", "reference: built in").to_string(),
+    };
+    files = format!("{files} · {asm} · {refname}");
     let cov: Vec<String> = genes.iter().map(|g| format!("{} {}x", s(&g["gene"]), num(&g["coverage"]["coding_mean_depth"], 1))).collect();
     let src = &rep["annotation_sources"];
     let kv: Vec<(&str, String, String)> = vec![
         (t("Probe", "Sample"), esc(sample), t("Name der Probe, aus dem Namen der Ausgabedateien.", "Name of the sample, from the name of the output files.").into()),
         (t("Berichtsnummer", "Report number"), report_id(rep), t("Prüfsumme (FNV-1a) über alle Ergebnisse und die Namen der Eingabedateien: gleiches Ergebnis, gleiche Nummer.", "Checksum (FNV-1a) over all results and the names of the input files: same result, same number.").into()),
-        (t("Eingabe", "Input"), files, t("Eingabedateien ohne Ordner: BAM/CRAM oder ein FASTQ-Paar (dann ausgerichtet zu PREFIX.bam).", "Input files without folders: BAM/CRAM or a FASTQ pair (then aligned to PREFIX.bam).").into()),
+        (t("Eingabe", "Input"), files, t("Eingabedateien ohne Ordner: BAM/CRAM oder ein FASTQ-Paar (dann ausgerichtet zu PREFIX.bam); die Assembly der Eingabe (GRCh37 wird beim Lesen auf GRCh38 umgerechnet) und die Referenz: eingebaut oder die angegebene FASTA.", "Input files without folders: BAM/CRAM or a FASTQ pair (then aligned to PREFIX.bam); the assembly of the input (GRCh37 is lifted to GRCh38 while read) and the reference: built in or the FASTA given.").into()),
         (t("Analyse", "Analysis"), date(rep["analysis_time"].as_u64().unwrap_or(0)), t("Datum des Laufs (UTC).", "Date of the run (UTC).").into()),
         (t("Programm", "Software"), format!("brca12-wgs {}", s(&rep["version"])), t("Ein Programm ohne externe Werkzeuge: Abdeckung, Variantenaufruf, Annotation, Exon-Kopienzahl und Strukturvarianten sind eingebaut.", "One program without external tools: coverage, variant calling, annotation, exon copy number and structural variants are built in.").into()),
         (t("Annotation", "Annotation"), "MANE · ClinVar · gnomAD".into(), format!("{} · {} · {}", s(&src["transcripts"]), s(&src["clinvar"]), s(&src["gnomad"]))),
