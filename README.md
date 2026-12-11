@@ -14,7 +14,7 @@ gnomAD, uncertain regions flagged. No external tool at run time; macOS, Linux an
 
 Version 2.0.0 (10 December 2026). Software report:
 [PDF](docs/paper/brca12-wgs-report.pdf), [HTML](docs/paper/brca12-wgs-report.html). How it works,
-step by step: [docs/ablauf.html](docs/ablauf.html) (German; open in a browser). Changes:
+step by step: [docs/ablauf.html](docs/ablauf.html) (German: [docs/ablauf.de.html](docs/ablauf.de.html); open in a browser). Changes:
 [CHANGELOG.md](CHANGELOG.md). Research page: [pjlabs.dev/forschung/brca12-wgs](https://pjlabs.dev/forschung/brca12-wgs).
 Version 1.x, the Nextflow pipeline with exome, panel and amplicon support, stays in this repository
 ([below](#version-1x-nextflow-pipeline)).

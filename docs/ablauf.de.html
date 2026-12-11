@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>brca12-wgs Ablauf</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* PJ Labs: IBM Plex Mono 400/500, Gold als einziger Akzent, hell und dunkel.
+   Das Schema steht als Daten (Boxen, Pfeile von Box zu Box) im Element #schema-data; das Skript
+   zeichnet es, und tests/ablauf.rs prüft dieselben Daten: jeder Pfeil beginnt und endet an einer
+   Boxkante, kein Pfeil schneidet eine andere Box, jede Box außer den Eingängen hat einen Pfeil
+   hinein, jeder Text passt in seine Box, jede Zahl stimmt mit validation/results überein. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e0e0e);--ink:light-dark(#141414,#ececec);--mut:light-dark(#5f5f5f,#a3a3a3);--line:light-dark(#d6d6d6,#333);--box:light-dark(#f6f6f4,#171717);--acc:light-dark(#a88600,#d7af00);--acc-t:light-dark(#7A5A16,#D4AE5C);--accbg:light-dark(#fbf4d9,#2a2408)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "IBM Plex Mono",ui-monospace,Menlo,monospace;font-weight:400}
+b,strong,h1,h2,h3,th{font-weight:500}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px);max-width:1320px;margin:0 auto}
+h1{font-size:clamp(26px,3.4vw,40px);line-height:1.1;margin:0 0 10px}
+h2{font-size:21px;line-height:1.25;margin:44px 0 12px}
+p{max-width:84ch;margin:0 0 12px}
+.lead{color:var(--mut)}
+.wide{overflow-x:auto;border:1px solid var(--line);border-radius:6px}
+.wide svg{min-width:900px;display:block;width:100%;height:auto}
+figcaption{color:var(--mut);font-size:13px;margin-top:10px;max-width:96ch}
+table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{color:var(--mut)}td.n{text-align:right;white-space:nowrap}
+code{font-family:inherit;background:var(--box);padding:1px 5px;border-radius:3px;overflow-wrap:anywhere}
+.note{border-left:3px solid var(--acc);background:var(--accbg);padding:10px 14px;margin:18px 0;max-width:96ch}
+nav{display:flex;gap:18px;flex-wrap:wrap;font-size:14px;margin-top:18px}nav a{color:var(--acc-t);text-decoration:none}
+svg text{font-family:"IBM Plex Mono",ui-monospace,monospace;fill:currentColor}
+</style>
+</head>
+<body>
+<div class="band">
+<h1>brca12-wgs 2.0: von FASTQ oder BAM/CRAM bis zum Ergebnis für BRCA1 und BRCA2</h1>
+<p class="lead">Was das Programm im Einzelnen tut. Alles läuft in einem einzigen Rust-Programm, ohne weitere Werkzeuge. Aus FASTQ richtet es zuerst die Reads der beiden Gene selbst aus; danach gehen FASTQ und BAM/CRAM denselben Weg: Lesen, Abdeckung, kleine Varianten, Exon-Kopienzahl, Signaturen großer Varianten, Schreiben.</p>
+<nav><a href="#schema">Gesamtschema</a><a href="#fastq">FASTQ-Weg</a><a href="#analyse">Analyse</a><a href="#ausgabe">Ausgabe</a><a href="#stand">Stand</a><a href="ablauf.html" hreflang="en" lang="en">English</a></nav>
+
+<figure id="schema">
+<div class="wide"><svg id="svg" viewBox="0 0 1260 680" role="img" aria-label="Ablaufschema von brca12-wgs 2.0: FASTQ über Vorfilter und eigenen Aligner zu einer BAM, BAM/CRAM direkt, danach Lesen, Abdeckung, kleine Varianten, Exon-Kopien, SV-Signaturen und Schreiben der Ergebnisdateien"></svg></div>
+<figcaption>Abbildung 1. Oben der FASTQ-Weg, der nur bei FASTQ-Eingabe läuft; darunter der Weg, den jede Probe geht. Gold: die drei Rechenkerne (eigener Aligner, Caller, Exon-Kopienzahl) und die Zwischen-BAM. Gestrichelt: die Ergebnisdateien. Vor dem Lesen prüft das Programm alle Pfade, die Referenz (wenn angegeben) und den Ausgabeordner.</figcaption>
+</figure>
+
+<script type="application/json" id="schema-data">
+{
+ "lanes": [
+  {
+   "y": 22,
+   "label": "JE PROBE: FASTQ ODER BAM/CRAM BIS ZUM ERGEBNIS",
+   "label_en": "PER SAMPLE: FASTQ OR BAM/CRAM TO THE RESULT"
+  }
+ ],
+ "boxes": [
+  {
+   "id": "fq",
+   "x": 20,
+   "y": 44,
+   "w": 140,
+   "h": 70,
+   "kind": "in",
+   "title": "FASTQ",
+   "lines": [
+    "R1 und R2,",
+    "gzip oder roh"
+   ],
+   "title_en": "FASTQ",
+   "lines_en": [
+    "R1 and R2,",
+    "gzip or plain"
+   ]
+  },
+  {
+   "id": "pre",
+   "x": 190,
+   "y": 44,
+   "w": 180,
+   "h": 70,
+   "kind": "step",
+   "title": "31-mer-Vorfilter",
+   "lines": [
+    "eindeutige 31-mere",
+    "der Gene im Genom"
+   ],
+   "title_en": "31-mer filter",
+   "lines_en": [
+    "genome-unique",
+    "31-mers of the genes"
+   ]
+  },
+  {
+   "id": "aln",
+   "x": 400,
+   "y": 44,
+   "w": 200,
+   "h": 70,
+   "kind": "core",
+   "title": "eigener Aligner",
+   "lines": [
+    "Anker, Ketten, DP,",
+    "MAPQ wie minimap2"
+   ],
+   "title_en": "own aligner",
+   "lines_en": [
+    "anchors, chains, DP,",
+    "MAPQ as minimap2"
+   ]
+  },
+  {
+   "id": "ref",
+   "x": 20,
+   "y": 150,
+   "w": 140,
+   "h": 240,
+   "kind": "in",
+   "title": "GRCh38",
+   "lines": [
+    "im Programm",
+    "eingebaut,",
+    "auch für CRAM"
+   ],
+   "title_en": "GRCh38",
+   "lines_en": [
+    "built into",
+    "the program,",
+    "also for CRAM"
+   ]
+  },
+  {
+   "id": "panel",
+   "x": 190,
+   "y": 150,
+   "w": 180,
+   "h": 70,
+   "kind": "step",
+   "title": "Panel",
+   "lines": [
+    "Gene, Kontrollen,",
+    "135 Decoy-Orte"
+   ],
+   "title_en": "Panel",
+   "lines_en": [
+    "genes, controls,",
+    "135 decoy loci"
+   ]
+  },
+  {
+   "id": "obam",
+   "x": 400,
+   "y": 150,
+   "w": 200,
+   "h": 70,
+   "kind": "data",
+   "title": "PREFIX.bam",
+   "lines": [
+    "Reads der Gene",
+    "und Kontrollen"
+   ],
+   "title_en": "PREFIX.bam",
+   "lines_en": [
+    "reads of the genes",
+    "and controls"
+   ]
+  },
+  {
+   "id": "bam",
+   "x": 190,
+   "y": 250,
+   "w": 180,
+   "h": 62,
+   "kind": "in",
+   "title": "BAM / CRAM",
+   "lines": [
+    "mit Index; GRCh38 oder",
+    "GRCh37 (umgerechnet)"
+   ],
+   "title_en": "BAM / CRAM",
+   "lines_en": [
+    "with index; GRCh38 or",
+    "GRCh37 (lifted)"
+   ]
+  },
+  {
+   "id": "rd",
+   "x": 400,
+   "y": 260,
+   "w": 200,
+   "h": 130,
+   "kind": "step",
+   "title": "Lesen",
+   "lines": [
+    "Genregionen",
+    "±200 bp, Read-QC,",
+    "Duplikate"
+   ],
+   "title_en": "Read",
+   "lines_en": [
+    "gene regions",
+    "±200 bp, read QC,",
+    "duplicates"
+   ]
+  },
+  {
+   "id": "cov",
+   "x": 630,
+   "y": 260,
+   "w": 170,
+   "h": 130,
+   "kind": "step",
+   "title": "Abdeckung",
+   "lines": [
+    "je Exon: Tiefe,",
+    "≥20x, MAPQ <20,",
+    "Dosis, unsicher"
+   ],
+   "title_en": "Coverage",
+   "lines_en": [
+    "per exon: depth,",
+    "≥20x, MAPQ <20,",
+    "dosage, uncertain"
+   ]
+  },
+  {
+   "id": "var",
+   "x": 830,
+   "y": 260,
+   "w": 190,
+   "h": 130,
+   "kind": "core",
+   "title": "Kleine Varianten",
+   "lines": [
+    "eigener Caller,",
+    "HGVS, ClinVar,",
+    "gnomAD, ACMG/AMP"
+   ],
+   "title_en": "Small variants",
+   "lines_en": [
+    "own caller,",
+    "HGVS, ClinVar,",
+    "gnomAD, ACMG/AMP"
+   ]
+  },
+  {
+   "id": "cnv",
+   "x": 1050,
+   "y": 260,
+   "w": 190,
+   "h": 130,
+   "kind": "core",
+   "title": "Exon-Kopien",
+   "lines": [
+    "HMM je Gen,",
+    "Allel-Balance,",
+    "GC-Schranke"
+   ],
+   "title_en": "Exon copies",
+   "lines_en": [
+    "HMM per gene,",
+    "allele balance,",
+    "GC gate"
+   ]
+  },
+  {
+   "id": "sv",
+   "x": 1050,
+   "y": 430,
+   "w": 190,
+   "h": 80,
+   "kind": "step",
+   "title": "SV-Signaturen",
+   "lines": [
+    "Clips, Alu, Tandem-",
+    "kopien, Deletionen"
+   ],
+   "title_en": "SV signatures",
+   "lines_en": [
+    "clips, Alu, tandem",
+    "copies, deletions"
+   ]
+  },
+  {
+   "id": "wr",
+   "x": 830,
+   "y": 430,
+   "w": 190,
+   "h": 232,
+   "kind": "step",
+   "title": "Schreiben",
+   "lines": [
+    "Ergebnis je Gen,",
+    "Befunde mit",
+    "Sicherheit"
+   ],
+   "title_en": "Write",
+   "lines_en": [
+    "result per gene,",
+    "findings with",
+    "certainty"
+   ]
+  },
+  {
+   "id": "o1",
+   "x": 590,
+   "y": 430,
+   "w": 210,
+   "h": 32,
+   "kind": "out",
+   "title": "PREFIX.tsv",
+   "lines": [],
+   "title_en": "PREFIX.tsv",
+   "lines_en": []
+  },
+  {
+   "id": "o2",
+   "x": 590,
+   "y": 470,
+   "w": 210,
+   "h": 32,
+   "kind": "out",
+   "title": "PREFIX.variants.tsv",
+   "lines": [],
+   "title_en": "PREFIX.variants.tsv",
+   "lines_en": []
+  },
+  {
+   "id": "o3",
+   "x": 590,
+   "y": 510,
+   "w": 210,
+   "h": 32,
+   "kind": "out",
+   "title": "PREFIX.exons.tsv",
+   "lines": [],
+   "title_en": "PREFIX.exons.tsv",
+   "lines_en": []
+  },
+  {
+   "id": "o4",
+   "x": 590,
+   "y": 550,
+   "w": 210,
+   "h": 32,
+   "kind": "out",
+   "title": "PREFIX.sv.tsv",
+   "lines": [],
+   "title_en": "PREFIX.sv.tsv",
+   "lines_en": []
+  },
+  {
+   "id": "o5",
+   "x": 590,
+   "y": 590,
+   "w": 210,
+   "h": 32,
+   "kind": "out",
+   "title": "PREFIX.json",
+   "lines": [],
+   "title_en": "PREFIX.json",
+   "lines_en": []
+  },
+  {
+   "id": "o6",
+   "x": 590,
+   "y": 630,
+   "w": 210,
+   "h": 32,
+   "kind": "out",
+   "title": "PREFIX.html",
+   "lines": [],
+   "title_en": "PREFIX.html",
+   "lines_en": []
+  }
+ ],
+ "arrows": [
+  {
+   "from": "fq",
+   "to": "pre",
+   "route": "h"
+  },
+  {
+   "from": "ref",
+   "to": "panel",
+   "route": "h"
+  },
+  {
+   "from": "panel",
+   "to": "pre",
+   "route": "v"
+  },
+  {
+   "from": "pre",
+   "to": "aln",
+   "route": "h"
+  },
+  {
+   "from": "aln",
+   "to": "obam",
+   "route": "v"
+  },
+  {
+   "from": "obam",
+   "to": "rd",
+   "route": "v"
+  },
+  {
+   "from": "bam",
+   "to": "rd",
+   "route": "h"
+  },
+  {
+   "from": "ref",
+   "to": "rd",
+   "route": "h"
+  },
+  {
+   "from": "rd",
+   "to": "cov",
+   "route": "h"
+  },
+  {
+   "from": "cov",
+   "to": "var",
+   "route": "h"
+  },
+  {
+   "from": "var",
+   "to": "cnv",
+   "route": "h"
+  },
+  {
+   "from": "cnv",
+   "to": "sv",
+   "route": "v"
+  },
+  {
+   "from": "sv",
+   "to": "wr",
+   "route": "h"
+  },
+  {
+   "from": "wr",
+   "to": "o1",
+   "route": "h"
+  },
+  {
+   "from": "wr",
+   "to": "o2",
+   "route": "h"
+  },
+  {
+   "from": "wr",
+   "to": "o3",
+   "route": "h"
+  },
+  {
+   "from": "wr",
+   "to": "o4",
+   "route": "h"
+  },
+  {
+   "from": "wr",
+   "to": "o5",
+   "route": "h"
+  },
+  {
+   "from": "wr",
+   "to": "o6",
+   "route": "h"
+  }
+ ]
+}
+</script>
+<script>
+// zeichnet #schema-data; dieselben Regeln wie tests/ablauf.rs (route h: waagrecht in der Mitte der
+// gemeinsamen Höhe, route v: senkrecht in der Mitte der gemeinsamen Breite)
+(function(){
+const en=document.documentElement.lang==='en',d=JSON.parse(document.getElementById('schema-data').textContent),s=document.getElementById('svg'),N='http://www.w3.org/2000/svg';
+const el=(t,a,p)=>{const e=document.createElementNS(N,t);for(const k in a)e.setAttribute(k,a[k]);(p||s).appendChild(e);return e};
+const defs=el('defs',{});const m=el('marker',{id:'ar',viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto'},defs);el('path',{d:'M0 0L10 5L0 10z',fill:'currentColor'},m);
+for(const l of d.lanes){const t=el('text',{x:20,y:l.y,'font-size':13,'font-weight':500,style:'fill:var(--acc-t)'});t.textContent=en?l.label_en:l.label;el('line',{x1:20,y1:l.y+8,x2:1240,y2:l.y+8,stroke:'currentColor','stroke-opacity':.25})}
+const B={};for(const b of d.boxes){B[b.id]=b;const gold=b.kind==='data'||b.kind==='core';
+el('rect',{x:b.x,y:b.y,width:b.w,height:b.h,rx:5,fill:'none',stroke:gold?'var(--acc)':'currentColor','stroke-width':gold?2:1.2,'stroke-dasharray':b.kind==='out'?'4 3':''}).style.stroke=gold?'var(--acc)':'';
+const t=el('text',{x:b.x+10,y:b.y+22,'font-size':13,'font-weight':500});t.textContent=en?b.title_en:b.title;
+(en?b.lines_en:b.lines).forEach((ln,i)=>{const u=el('text',{x:b.x+10,y:b.y+40+i*17,'font-size':11.5,opacity:.75});u.textContent=ln})}
+for(const a of d.arrows){const A=B[a.from],C=B[a.to];let x1,y1,x2,y2;
+if(a.route==='h'){const y=(Math.max(A.y,C.y)+Math.min(A.y+A.h,C.y+C.h))/2;y1=y2=y;if(C.x>=A.x+A.w){x1=A.x+A.w;x2=C.x}else{x1=A.x;x2=C.x+C.w}}
+else{const x=(Math.max(A.x,C.x)+Math.min(A.x+A.w,C.x+C.w))/2;x1=x2=x;if(C.y>=A.y+A.h){y1=A.y+A.h;y2=C.y}else{y1=A.y;y2=C.y+C.h}}
+el('line',{x1,y1,x2,y2,stroke:'currentColor','stroke-width':1.2,'marker-end':'url(#ar)'})}
+})();
+</script>
+
+<h2 id="fastq">FASTQ-Weg</h2>
+<table>
+<tr><th>Schritt</th><th>Was geschieht</th></tr>
+<tr><td>Panel</td><td>Aus der Referenz: BRCA1 und BRCA2 mit 250 kb Rand (für die Suche großer Deletionen), die Kontrollfenster der Exon-Kopienzahl und paraloge Decoy-Orte, an denen Reads aus Kopien anderswo im Genom landen würden (auf hs38d1: 272 Orte, 1023 kb). Diese Teile von GRCh38 und die Angabe, welche 31-mere im ganzen Genom nur einmal vorkommen, sind im Programm eingebaut (0,7 MB); BAM, CRAM und FASTQ brauchen deshalb kein Referenzgenom.</td></tr>
+<tr><td>Vorfilter</td><td>Ein Read-Paar wird behalten, wenn ein Mate ein 31-mer trägt, das im ganzen Genom nur in den Genen vorkommt. Alle anderen Paare werden nur gezählt. Der FASTQ-Leser übersteht Ausfälle des Datenträgers: Er wartet, öffnet neu und überspringt, was schon gelesen war.</td></tr>
+<tr><td>Eigener Aligner</td><td>Aus hla-wgs: 21-mer-Anker, Ketten (bis 4 je Strang), zweistufige affine Ausrichtung. Mapping-Qualität wie minimap2 für kurze Reads (Identität, Anker, konkurrierende Ketten, Paar-MAPQ). Mate-Rescue nur für ganze, gute Ausrichtungen; ein teilweise ausgerichteter Mate (unter 50 % der Basen) bekommt MAPQ 0, ebenso sein Partner, außer der Mate deckt mindestens 45 % in einem richtigen Paar. Ein primärer Treffer auf einem Decoy verwirft das Paar. Schalter: <code>BRCA12_MAPQ</code>, <code>BRCA12_SUBC</code>, <code>BRCA12_RESCUE</code>, <code>BRCA12_PARTIAL</code>, <code>BRCA12_PARTIAL_MATE</code>, <code>BRCA12_PARTIAL_KEEP</code>, <code>BRCA12_DIAG</code>.</td></tr>
+<tr><td>PREFIX.bam</td><td>Sortiert, Duplikate markiert; danach läuft die Analyse wie bei einer BAM.</td></tr>
+</table>
+
+<h2 id="analyse">Analyse</h2>
+<table>
+<tr><th>Schritt</th><th>Was geschieht</th></tr>
+<tr><td>Lesen</td><td>Über den Index nur die Genregionen ±200 bp; Read-Statistik wie samtools stats (Paarung, Duplikate, Fehlerrate, Plattform). Eine BAM oder CRAM auf GRCh37 (hs37d5 oder hg19) wird beim Lesen über die lückenlosen Blöcke der UCSC-Chain auf GRCh38 umgerechnet; Reads über eine Blockgrenze bleiben weg und werden gezählt.</td></tr>
+<tr><td>Abdeckung</td><td>Je MANE-Exon: mittlere Tiefe (MAPQ ≥ 20, Mate-Überlappung einmal), Anteil ≥ 10/20/30x, Anteil Reads mit MAPQ unter 20, Dosis gegen den Chromosomen-Median. Ein Exon ist unsicher, wenn es im Mittel unter 20x liegt, weniger als 95 % seiner Basen 20x erreichen oder mehr als 10 % seiner Reads MAPQ unter 20 haben.</td></tr>
+<tr><td>Kleine Varianten</td><td>Eigener Caller nach dem Kern von GATK HaplotypeCaller: Kandidaten aus den Ausrichtungen und aus lokaler Assemblierung (de-Bruijn-Graph), Haplotypen je Gruppe naher Kandidaten, Pair-HMM jedes Reads gegen jeden Haplotyp, Genotyp-Likelihoods; ein Read spricht höchstens 5,0 log10 für ein Allel (<code>BRCA12_MISMAP</code>). Die Gruppen rechnen parallel auf allen Kernen, das Ergebnis hängt nicht von der Zahl der Kerne ab. Filter QD, FS und SB (heterozygote SNV mit Alt-Reads auf einem Strang und unter 30 %, <code>BRCA12_SNV_SB</code>). Danach HGVS c./p. auf den MANE-Select-Transkripten, ClinVar und gnomAD aus den mitgelieferten Tabellen und Hinweise auf einzelne ACMG/AMP-Kriterien (ENIGMA), ohne Klassifikation.</td></tr>
+<tr><td>Exon-Kopien</td><td>Tiefe je Exon gegen ein Panel aus 80 1000-Genomes-Genomen (30x), Hidden-Markov-Modell je Gen mit Allel-Balance heterozygoter SNVs. Hängt die Tiefe vom GC-Gehalt ab (mehr als 0,2 log2 je 10 % GC), gilt die Exon-Kopienzahl als nicht beurteilbar (<code>BRCA12_CNV_GATE</code>).</td></tr>
+<tr><td>SV-Signaturen</td><td>Alu-Insertionen aus geclippten Read-Enden mit Alu-k-meren, zusätzliche Tandemkopien aus Clip-Paaren, bekannte Allele aus Langread-Assemblies durch allelbewusste Neuausrichtung, Tandemduplikationen, Deletionen und Inversionen aus abweichenden Paaren und Split-Reads; Deletionen auch in 250 kb um jedes Gen, damit eine Deletion des ganzen Gens mit Bruchstellen außerhalb erkannt wird (bis 600 kb lang; Inversionen nur im Gen).</td></tr>
+</table>
+
+<h2 id="ausgabe">Ausgabe</h2>
+<table>
+<tr><th>Datei</th><th>Inhalt</th></tr>
+<tr><td><code>PREFIX.tsv</code></td><td>eine Zeile je Gen: Ergebnis, Befunde je Art, Abdeckung, Aussage</td></tr>
+<tr><td><code>PREFIX.variants.tsv</code></td><td>eine Zeile je kleiner Variante mit HGVS, ClinVar, gnomAD und Filter</td></tr>
+<tr><td><code>PREFIX.exons.tsv</code></td><td>eine Zeile je Exon mit Tiefe, Kopienzahl, Status und Gründen</td></tr>
+<tr><td><code>PREFIX.sv.tsv</code></td><td>Signaturen großer Varianten</td></tr>
+<tr><td><code>PREFIX.json</code></td><td>alles zusammen (Schema genome.brca12.v2)</td></tr>
+<tr><td><code>PREFIX.html</code></td><td>Ergebnisseite, umschaltbar Deutsch/Englisch, druckbar mit Seitenzahlen</td></tr>
+</table>
+
+<h2 id="stand">Stand der Validierung</h2>
+<p>FASTQ von sieben GIAB-Genomen (NovaSeq, 30x, ganze GRCh38-Referenz) gegen GIAB v4.2.1 in den Genregionen: brca12-wgs findet <span data-v="fastq_giab_novaseq_2.0.tsv:all:snv_tp">1334</span> SNVs, übersieht <span data-v="fastq_giab_novaseq_2.0.tsv:all:snv_fn">4</span> und meldet <span data-v="fastq_giab_novaseq_2.0.tsv:all:snv_fp">13</span> falsche; mit minimap2 im selben Programm <span data-v="fastq_giab_novaseq_2.0.tsv:minimap2_all:snv_tp">1333</span>, <span data-v="fastq_giab_novaseq_2.0.tsv:minimap2_all:snv_fn">5</span> und <span data-v="fastq_giab_novaseq_2.0.tsv:minimap2_all:snv_fp">44</span>. Indels: <span data-v="fastq_giab_novaseq_2.0.tsv:all:indel_tp">233</span> gefunden, <span data-v="fastq_giab_novaseq_2.0.tsv:all:indel_fn">3</span> übersehen, <span data-v="fastq_giab_novaseq_2.0.tsv:all:indel_fp">4</span> falsch (minimap2 <span data-v="fastq_giab_novaseq_2.0.tsv:minimap2_all:indel_tp">231</span>, <span data-v="fastq_giab_novaseq_2.0.tsv:minimap2_all:indel_fn">5</span>, <span data-v="fastq_giab_novaseq_2.0.tsv:minimap2_all:indel_fp">4</span>). Kein Exon war falsch. Laufzeit für HG001: <span data-v="fastq_giab_novaseq_2.0.tsv:HG001:runtime_s">557</span> s, mit minimap2 <span data-v="fastq_giab_novaseq_2.0.tsv:minimap2_HG001:runtime_s">549</span> s.</p>
+<div class="note">Alle Zahlen dieser Seite stammen aus <code>validation/results</code>; ein Test vergleicht sie. Nur für Forschung (RUO).</div>
+</div>
+</body>
+</html>
