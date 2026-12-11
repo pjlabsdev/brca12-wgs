@@ -617,6 +617,11 @@ einem Rust-Programm ohne externe Werkzeuge: kleine Varianten, Strukturvarianten,
 und Abdeckung, Ergebnis je Gen als HTML (Deutsch und Englisch), TSV und JSON. Nur für Forschung
 (RUO). Ergebnisse dürfen nicht ohne klinisch validierte Bestätigung medizinisch interpretiert werden.
 
+## Contributing
+
+Bug reports, validation results and code are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+Most wanted: genomes with confirmed large deletions or duplications of BRCA1/BRCA2 (MLPA), which so far were only simulated, and validation on other sequencing platforms.
+
 ## Citation
 
 Jungwirth P. brca12-wgs: BRCA1/BRCA2 germline analysis from whole-genome sequencing (GRCh38).
