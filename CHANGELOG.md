@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Result page and workflow page: gold as text uses the design system's accent text colour (#7A5A16 light, #D4AE5C dark, at least 4.5:1); dark mode of the result page uses the design system tokens.
 - Result page: the head cell "Input" breaks between file, assembly and reference first and never inside a word; a wrapped part is indented under its text (the same in all four PJ Labs tools).
 - Result page, report and workflow page: the input line reads file · assembly · reference (built
   in, or the FASTA given), the same in brca12-wgs, hla-wgs, kir-wgs and lpa-wgs; the workflow page
