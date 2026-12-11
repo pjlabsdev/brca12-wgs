@@ -150,7 +150,7 @@ def a_x(name):
 def fig_workflow():
     w, h = 720, 252
     d = Diagram()
-    d.box("bam", 8, 40, 110, 50, "BAM / CRAM", ["aligned to GRCh38"])
+    d.box("bam", 8, 40, 110, 50, "BAM / CRAM", ["GRCh38 or GRCh37,", "no FASTA needed"])
     d.box("fq", 8, 150, 110, 50, "Paired FASTQ", ["whole genome"])
     d.box("aln", 140, 150, 110, 50, "Select + align", ["unique 31-mers,", "own aligner, decoys"])
     d.box("reads", 272, 40, 100, 160, "Reads", ["BRCA1, BRCA2", "± 250 kb and", "control windows"])
@@ -449,7 +449,7 @@ def build(d, fonts, version, date, doi):
 
 <h2>2 Results</h2>
 <h3>2.1 Design</h3>
-<p>The program reads an indexed BAM or CRAM aligned to GRCh38 or a pair of whole-genome FASTQ files (Figure 1). From FASTQ it keeps only read pairs that share a 31-mer occurring once in the whole reference with the genes, their 250 kb flanks or the copy-number control windows, and aligns them with its own aligner to these targets and to paralogous decoy loci that it finds in the reference. Four evidence layers follow: small variants, structural variants, exon copy number and coverage. Small variants are named on the MANE Select transcripts [@mane] and looked up in bundled ClinVar [@clinvar] and gnomAD [@gnomad] tables. Each gene receives one of four results: no pathogenic variant found, candidate, pathogenic, or not assessable. Table 1 lists each step and the tool of version 1 it replaces; Section 5 gives the methods. Each step has a switch (<code>BRCA12_*=0</code>) that restores the previous behaviour, and every run writes a log with every automatic decision and its reason.</p>
+<p>The program reads an indexed BAM or CRAM aligned to GRCh38 or GRCh37 or a pair of whole-genome FASTQ files (Figure 1). From FASTQ it keeps only read pairs that share a 31-mer occurring once in the whole reference with the genes, their 250 kb flanks or the copy-number control windows, and aligns them with its own aligner to these targets and to paralogous decoy loci that it finds in the reference. Four evidence layers follow: small variants, structural variants, exon copy number and coverage. Small variants are named on the MANE Select transcripts [@mane] and looked up in bundled ClinVar [@clinvar] and gnomAD [@gnomad] tables. Each gene receives one of four results: no pathogenic variant found, candidate, pathogenic, or not assessable. Table 1 lists each step and the tool of version 1 it replaces; Section 5 gives the methods. Each step has a switch (<code>BRCA12_*=0</code>) that restores the previous behaviour, and every run writes a log with every automatic decision and its reason.</p>
 </div>
 
 <figure>{fig_workflow()}
@@ -545,7 +545,7 @@ def build(d, fonts, version, date, doi):
 
 <h2>5 Methods</h2>
 <h3>5.1 Input and read selection</h3>
-<p>BAM and CRAM files are read through their index over the genes ±250 kb and eight single-copy control windows; the reference must be GRCh38, which is checked by translating the MANE transcripts on it. For paired FASTQ, one pass over the reference gives every 31-mer of these targets that occurs once in the whole reference on either strand, and decoy loci elsewhere that share many 31-mers of 2 to 20 copies with the targets (pseudogenes, segmental duplications); both are cached next to the reference. A read pair is kept when either read shares a genome-unique 31-mer with the targets.</p>
+<p>BAM and CRAM files are read through their index over the genes ±250 kb and eight single-copy control windows; the part of GRCh38 the analysis reads is built into the program (the gene regions with their flanks, the control windows and the decoy loci, with names, lengths and MD5 of all contigs), so no reference FASTA is needed, also not for CRAM; a FASTA given with <code>--reference</code> gives the same result. Reads aligned to GRCh37 (hs37d5 or hg19) are lifted to GRCh38 while they are read, through the ungapped blocks of the UCSC chain on chromosomes 13 and 17; to the right of BRCA1 GRCh38 has about 75 kb that GRCh37 lacks, so large deletions there are seen less well. For paired FASTQ, every 31-mer of these targets that occurs once in the whole reference on either strand, and decoy loci elsewhere that share many 31-mers of 2 to 20 copies with the targets (pseudogenes, segmental duplications), come from the built-in part as well. A read pair is kept when either read shares a genome-unique 31-mer with the targets.</p>
 <h3>5.2 Alignment</h3>
 <p>Kept pairs are aligned to the targets and the decoys with exact k-mer anchors, chaining and an alignment with two-piece affine gap costs between and beyond the anchors (extension with z-drop), with the scores of the minimap2 short-read preset [@minimap2]. Mapping quality compares the best alignment score with the best competing score on the same part of the read, as minimap2 does for short reads; pairs that fit a decoy best are dropped, as a whole-genome aligner would place them there. Duplicate pairs are marked as samtools markdup does.</p>
 <h3>5.3 Small variants</h3>
