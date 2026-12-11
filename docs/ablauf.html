@@ -480,7 +480,7 @@ svg text{font-family:"IBM Plex Mono",ui-monospace,monospace;fill:currentColor}
 const d=JSON.parse(document.getElementById('schema-data').textContent),s=document.getElementById('svg'),N='http://www.w3.org/2000/svg';
 const el=(t,a,p)=>{const e=document.createElementNS(N,t);for(const k in a)e.setAttribute(k,a[k]);(p||s).appendChild(e);return e};
 const defs=el('defs',{});const m=el('marker',{id:'ar',viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto'},defs);el('path',{d:'M0 0L10 5L0 10z',fill:'currentColor'},m);
-for(const l of d.lanes){const t=el('text',{x:20,y:l.y,'font-size':13,'font-weight':500,style:'fill:var(--acc)'});t.textContent=l.label;el('line',{x1:20,y1:l.y+8,x2:1240,y2:l.y+8,stroke:'currentColor','stroke-opacity':.25})}
+for(const l of d.lanes){const t=el('text',{x:20,y:l.y,'font-size':13,'font-weight':500,style:'fill:var(--acc-t)'});t.textContent=l.label;el('line',{x1:20,y1:l.y+8,x2:1240,y2:l.y+8,stroke:'currentColor','stroke-opacity':.25})}
 const B={};for(const b of d.boxes){B[b.id]=b;const gold=b.kind==='data'||b.kind==='core';
 el('rect',{x:b.x,y:b.y,width:b.w,height:b.h,rx:5,fill:'none',stroke:gold?'var(--acc)':'currentColor','stroke-width':gold?2:1.2,'stroke-dasharray':b.kind==='out'?'4 3':''}).style.stroke=gold?'var(--acc)':'';
 const t=el('text',{x:b.x+10,y:b.y+22,'font-size':13,'font-weight':500});t.textContent=b.title;

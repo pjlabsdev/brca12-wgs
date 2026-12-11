@@ -20,8 +20,14 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_paper as bp  # noqa: E402  (helpers and styles shared with the 1.x report)
 
-from build_paper import (CW, FS, FT, GOLD, GOLD_T, GREY, INK, LINE, LOGO, MONO, SUB,  # noqa: E402
+from build_paper import (FT, GOLD, GOLD_T, GREY, INK, LINE, LOGO, MONO, SUB,  # noqa: E402
                          esc, fonts_css, svg, text, wilson)
+
+# lettering of this report: a 720 wide drawing is printed 180 mm wide on A4, so 9.3 units are 6.6 pt
+# (the released application note keeps its 8.6); CW is the advance of one Plex Mono character at FS.
+# text() of build_paper never sets a label below bp.FS, so it takes the value of this report.
+FS, CW = 9.3, 5.58
+bp.FS, bp.CW = FS, CW
 
 ROOT = bp.ROOT
 VAL = bp.VAL
@@ -41,7 +47,7 @@ REFS.update({
 
 REGION_LABEL = {
     "exons_pm20": "Exons ±20 bp", "gene_loci": "Gene loci", "gene_loci_not_hp": "Outside runs",
-    "gene_loci_hp": "Runs ≥10 bp"}
+    "gene_loci_hp": "Runs >=10 bp"}
 TYPE_LABEL = {"SNV": "SNV", "INDEL": "Indel"}
 ORDER = [(r, t) for r in ("exons_pm20", "gene_loci", "gene_loci_not_hp", "gene_loci_hp") for t in ("SNV", "INDEL")]
 
@@ -144,22 +150,22 @@ class Diagram:
 def a_x(name):
     # the branch line of the read layers is the only start that is not a box
     assert name == "branch"
-    return 384
+    return 378
 
 
 def fig_workflow():
     w, h = 720, 252
     d = Diagram()
-    d.box("bam", 8, 40, 110, 50, "BAM / CRAM", ["GRCh38 or GRCh37,", "no FASTA needed"])
-    d.box("fq", 8, 150, 110, 50, "Paired FASTQ", ["whole genome"])
-    d.box("aln", 140, 150, 110, 50, "Select + align", ["unique 31-mers,", "own aligner, decoys"])
-    d.box("reads", 272, 40, 100, 160, "Reads", ["BRCA1, BRCA2", "± 250 kb and", "control windows"])
+    d.box("bam", 8, 40, 104, 50, "BAM / CRAM", ["GRCh38 or GRCh37,", "no FASTA needed"])
+    d.box("fq", 8, 150, 104, 50, "Paired FASTQ", ["whole genome"])
+    d.box("aln", 132, 150, 118, 50, "Select + align", ["unique 31-mers,", "own aligner, decoys"])
+    d.box("reads", 270, 40, 96, 160, "Reads", ["BRCA1, BRCA2", "± 250 kb and", "control windows"])
     layers = [("small", "Small variants", ["own caller, pair-HMM,", "HGVS, ClinVar, gnomAD"], 8),
               ("sv", "Structural variants", ["read pairs, split reads,", "Alu and tandem copies"], 70),
               ("cn", "Exon copy number", ["depth against 80", "genomes, HMM, GC gate"], 132),
-              ("cov", "Coverage", ["per exon, MAPQ ≥ 20,", "uncertain intervals"], 194)]
+              ("cov", "Coverage", ["per exon, MAPQ >= 20,", "uncertain intervals"], 194)]
     for key, title, sub, y in layers:
-        d.box(key, 396, y, 134, 50, title, sub)
+        d.box(key, 390, y, 144, 50, title, sub)
     d.box("result", 556, 8, 156, 236, "Result per gene",
           ["none, candidate,", "pathogenic or", "not assessable", "", "HTML, TSV, JSON,", "report part for", "Genome, run log", "",
            "no classification"], fill="#F3F1EA")
@@ -167,8 +173,8 @@ def fig_workflow():
     d.arrow("fq", "aln", y=175)
     d.arrow("aln", "reads", y=175)
     # one line out of the read box, one branch into each layer
-    d.lines.append((372, 120, 384, 120))
-    d.lines.append((384, 33, 384, 219))
+    d.lines.append((366, 120, 378, 120))
+    d.lines.append((378, 33, 378, 219))
     for key, _, _, y in layers:
         d.arrow("branch", key, y=y + 25)
         d.arrow(key, "result", y=y + 25)
@@ -188,7 +194,7 @@ def fig_rates(d):
     h = yb + 40
     b = []
     xl = 8
-    panels = [("A", "Recall", 200, 440), ("B", "Precision", 476, 712)]
+    panels = [("A", "Recall", 200, 440), ("B", "Precision", 476, 708)]
     lo_axis = 0.6
     for letter, name, x0, x1 in panels:
         def X(p, x0=x0, x1=x1):
@@ -218,7 +224,7 @@ def fig_rates(d):
         yc = top + rh * i + rh / 2
         if i % 2 == 0:
             if i:
-                b.append(f'<line x1="{xl}" y1="{top + rh * i:.1f}" x2="712" y2="{top + rh * i:.1f}" stroke="{LINE}" stroke-width="0.6"/>')
+                b.append(f'<line x1="{xl}" y1="{top + rh * i:.1f}" x2="708" y2="{top + rh * i:.1f}" stroke="{LINE}" stroke-width="0.6"/>')
             b.append(text(xl, yc + 3, REGION_LABEL[reg], FS, weight=500))
         b.append(text(150, yc + 3, TYPE_LABEL[typ], FS))
     # legend under the first panel title line
