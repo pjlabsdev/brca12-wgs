@@ -32,6 +32,11 @@ pub fn force_builtin() {
     FORCE.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// GRCh37 input: sequence comes from the built-in pack (force_builtin)
+pub fn forced() -> bool {
+    FORCE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// the reference to use: the FASTA given, or the built-in pack
 pub fn choose(arg: Option<String>) -> String {
     arg.unwrap_or_else(|| BUILTIN.to_string())

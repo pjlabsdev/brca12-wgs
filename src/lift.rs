@@ -74,10 +74,28 @@ pub fn pieces(chrom: &str, s: u64, e: u64) -> Vec<(u64, u64, u64, u64, i64)> {
 
 /// GRCh37 position (0-based) of chrom -> GRCh38, when it lies in a block
 pub fn pos37(chrom: &str, p: u64) -> Option<u64> {
+    pos37_near(chrom, p, None)
+}
+
+/// as pos37; the chain blocks overlap in GRCh37 (one GRCh37 stretch can have several GRCh38 places,
+/// e.g. chr17:41.38-41.47 Mb right of BRCA1), so every containing block is looked at: the block with
+/// offset `prefer` (the one the read itself was fetched in) wins, otherwise the longest one
+pub fn pos37_near(chrom: &str, p: u64, prefer: Option<i64>) -> Option<u64> {
     let b = blocks().get(chrom)?;
-    let i = b.by37.partition_point(|x| x.0 <= p).checked_sub(1)?;
-    let (s37, e37, s38) = b.by37[i];
-    (p < e37).then(|| p - s37 + s38)
+    let n = b.by37.partition_point(|x| x.0 <= p);
+    let mut best: Option<(u64, u64, u64)> = None;
+    for &(s37, e37, s38) in &b.by37[..n] {
+        if p >= e37 {
+            continue;
+        }
+        if prefer == Some(s38 as i64 - s37 as i64) {
+            return Some(p - s37 + s38);
+        }
+        if best.is_none_or(|(bs, be, _)| e37 - s37 > be - bs) {
+            best = Some((s37, e37, s38));
+        }
+    }
+    best.map(|(s37, _, s38)| p - s37 + s38)
 }
 
 static DROPPED: AtomicU64 = AtomicU64::new(0);
@@ -109,7 +127,7 @@ pub fn read(r: &Read, names: &[String], b37s: u64, b37e: u64, off: i64) -> Optio
     if r.mate_tid >= 0 && r.mate_start >= 0 {
         let mc = names.get(r.mate_tid as usize).map(|n| canon(n)).unwrap_or_default();
         let near = r.mate_tid == r.tid && (r.mate_start - r.start as i64).abs() < MATE_NEAR;
-        match pos37(&mc, r.mate_start as u64) {
+        match pos37_near(&mc, r.mate_start as u64, Some(off)) {
             // a pair that was close in GRCh37 but whose reads lie in two blocks (GRCh38 has
             // sequence between them that GRCh37 lacks, right of BRCA1) would look like a
             // deletion in GRCh38: both reads of such a pair are left out and counted
@@ -135,7 +153,7 @@ pub fn read(r: &Read, names: &[String], b37s: u64, b37e: u64, off: i64) -> Optio
                 let f: Vec<&str> = e.split(',').collect();
                 let c = canon(f.first()?);
                 let q = f.get(1)?.parse::<u64>().ok()?.checked_sub(1)?;
-                let p = pos37(&c, q)? as i64;
+                let p = pos37_near(&c, q, Some(off))? as i64;
                 // a close part in another block is left out, as a close mate there is
                 if rc.as_deref() == Some(c.as_str()) && (q as i64 - r.start as i64).abs() < MATE_NEAR && p - q as i64 != off {
                     return None;
@@ -179,6 +197,8 @@ mod tests {
         // BRCA1 and BRCA2 lie each in one block of the chain (offsets +1847983 and -574137)
         assert_eq!(pos37("chr17", 41_196_311), Some(43_044_294));
         assert_eq!(pos37("chr13", 32_889_213), Some(32_315_076));
+        // overlapping blocks: the long block starting at 41400511 contains it (a later short one does not)
+        assert_eq!(pos37("chr17", 41_466_331), Some(43_388_963));
         let p = pieces("chr17", 43_044_294, 43_170_327);
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].0, 41_196_311);

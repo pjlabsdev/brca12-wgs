@@ -160,6 +160,9 @@ pub fn region_stats(path: &str, reference: Option<&str>, regions: &[(String, u64
         let pad = 5000u64;
         let ref_start = beg.saturating_sub(pad).max(1);
         let refseq: Option<Vec<u8>> = match reference {
+            // GRCh37 input: the regions are GRCh38 and the FASTA given is GRCh37 (only for decoding
+            // a CRAM file), so the sequence comes from the built-in pack; outside it the NM tags count
+            Some(_) if crate::refseq::forced() => crate::refseq::fetch(crate::refseq::BUILTIN, chrom, ref_start - 1, end + pad).ok(),
             Some(fa) => {
                 let mut rd = noodles::fasta::io::indexed_reader::Builder::default().build_from_path(fa)?;
                 let region: noodles::core::Region = format!("{chrom}:{ref_start}-{}", end + pad).parse().map_err(io::Error::other)?;
