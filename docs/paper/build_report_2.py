@@ -47,7 +47,7 @@ REFS.update({
 
 REGION_LABEL = {
     "exons_pm20": "Exons ±20 bp", "gene_loci": "Gene loci", "gene_loci_not_hp": "Outside runs",
-    "gene_loci_hp": "Runs ≥10 bp"}
+    "gene_loci_hp": "Runs >=10 bp"}
 TYPE_LABEL = {"SNV": "SNV", "INDEL": "Indel"}
 ORDER = [(r, t) for r in ("exons_pm20", "gene_loci", "gene_loci_not_hp", "gene_loci_hp") for t in ("SNV", "INDEL")]
 
@@ -163,7 +163,7 @@ def fig_workflow():
     layers = [("small", "Small variants", ["own caller, pair-HMM,", "HGVS, ClinVar, gnomAD"], 8),
               ("sv", "Structural variants", ["read pairs, split reads,", "Alu and tandem copies"], 70),
               ("cn", "Exon copy number", ["depth against 80", "genomes, HMM, GC gate"], 132),
-              ("cov", "Coverage", ["per exon, MAPQ ≥ 20,", "uncertain intervals"], 194)]
+              ("cov", "Coverage", ["per exon, MAPQ >= 20,", "uncertain intervals"], 194)]
     for key, title, sub, y in layers:
         d.box(key, 390, y, 144, 50, title, sub)
     d.box("result", 556, 8, 156, 236, "Result per gene",
