@@ -3,6 +3,43 @@
 ## Unreleased
 
 - Update in the program itself: `brca12-wgs update` downloads the newest release of this system from GitHub and replaces the program files in its folder (the reference and the results stay); `brca12-wgs update --check` only looks (exit code 10 = newer release). At the start of a run in a terminal the program asks (3 s at most, `[y/N]`) and after the update runs the same command again with the new version; without a terminal nothing is asked and nothing goes to the network. `BRCA12_NO_UPDATE=1` switches the check off. Before, only the start file could update. Manual page `docs/manual/update.md`. The result files are unchanged.
+- No reference genome needed, for BAM, CRAM and FASTQ: the part of GRCh38 (hs38d1) the analysis
+  reads is built into the program (`assets/grch38_brca12.pack.gz`: gene regions +/- 250 kb
+  with 10 kb more, the decoy loci of the FASTQ path, 282 windows with 2.47 Mb of sequence, which
+  31-mers of these windows occur once in the whole genome, and names, lengths and MD5 of all 2580
+  contigs). `--reference` stays possible and gives the same result: all result files of the 7 GIAB
+  BAMs and FASTQ pairs are byte-identical with and without `--reference` and with v2.0.0, and of 7
+  GIAB CRAMs with and without `--reference`. CRAM is read through noodles-cram 0.102.0 with two
+  changes (`vendor/noodles-cram/PATCH.md`: a slice whose reference contains unknown bases is not
+  checked by MD5, and a substitution on an unknown base stays unknown); the CRAM header must match GRCh38 (length and M5), slices inside the built-in part
+  are checked, and a read whose bases would come from outside it stops the run (BW-E017) except for
+  the chromosome-wide depth baseline. A BAM or CRAM of another assembly is refused (BW-E019). The
+  start files no longer ask for a reference; the MCP tool `run_start` takes `reference` as optional.
+  New command `brca12-wgs build-refpack GRCh38.fa OUT.pack.gz` builds the pack (40 s).
+- GRCh37 BAM and CRAM (hs37d5, hg19): the reads are lifted to GRCh38 while they are read (ungapped
+  blocks of the UCSC chain hg38ToHg19 on chr13 and chr17, built into the pack); a read across a block
+  border is left out and counted. Results, page and log name the input assembly (`input.assembly`,
+  `input.lift`). A GRCh37 CRAM is read without FASTA too (hs37d5 windows and the hs37d5/hg19 contig
+  tables with MD5 in the pack, 1.29 MB in all). Limit: to the right of BRCA1 GRCh38 has about 75 kb
+  that GRCh37 lacks, so the search for large deletions there sees fewer reads. `BRCA12_LIFT37=0`
+  refuses GRCh37 as before. The single steps `call`, `sv`, `readqc` and `exon-cnv` take the
+  sequence from the built-in pack for GRCh37 input as `run` does, the read QC too when
+  `--reference` names a GRCh37 FASTA (stopped before with hs37d5 names), and positions in chain
+  blocks that overlap in GRCh37 (chr17:41.38-41.47 Mb) are placed through every containing block;
+  a supplementary alignment must lie whole in one block. HG00096 GRCh37 BRCA slices: all result
+  files equal with and without `--reference`.
+- GRCh37 checked on the 7 GIAB samples (HG001-HG007, aligned to hg19 from the same FASTQ as the
+  GRCh38 runs): hg19 BAM and the same data with hs37d5 names give byte-identical results, as do
+  GRCh37 CRAM with and without `--reference` (hg19 and hs37d5) and hg19 CRAM against hs37d5 CRAM.
+  Against GRCh38 every small variant is found with the same genotype and filter; extra in GRCh37
+  only 0 to 7 variants upstream of BRCA1 outside the exons and 3 to 5 deletion signals at
+  chr17:43.23-43.32 Mb (sequence GRCh37 lacks). Fixed on the way: with `--reference` for GRCh37 input
+  the contigs came from the GRCh37 FASTA, and a CRAM decoded with a soft-masked FASTA (hg19) gave
+  lower-case bases; read bases are now upper case.
+- Read QC without `--reference`: records without NM (CRAM written by samtools stores none) get
+  their edit distance from the built-in pack, as with `--reference`. HG00096 GRCh38 CRAM slice:
+  error rate 0 before, now 0.00416 = the same file as BAM with NM; all other result files equal.
+
 ## 2.0.0 (2026-12-10)
 
 brca12-wgs 2.0 is one Rust program that replaces the Nextflow pipeline of 1.x for whole genomes:

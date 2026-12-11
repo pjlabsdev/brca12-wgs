@@ -9,7 +9,7 @@ Research use only.
 
 | Command | Page |
 |---|---|
-| `brca12-wgs INPUT.bam\|cram OUTPREFIX --reference REF.fa`, `brca12-wgs R1.fastq.gz R2.fastq.gz OUTPREFIX --reference REF.fa` | [Analysis](run.md) |
+| `brca12-wgs INPUT.bam OUTPREFIX`, `brca12-wgs R1.fastq.gz R2.fastq.gz OUTPREFIX`, `brca12-wgs INPUT.cram OUTPREFIX --reference REF.fa` | [Analysis](run.md) |
 | `brca12-wgs html PREFIX.json` | [Result page again](html.md) |
 | `brca12-wgs report PREFIX.json [--text de\|en]` | [Report part for Genome](report.md) |
 | `brca12-wgs diag PREFIX` | [Diagnostic package](diag.md) |
@@ -24,6 +24,7 @@ Research use only.
 | `brca12-wgs exon-cnv BAM` | [Exon copy number](exon-cnv.md) |
 | `brca12-wgs sv BAM` | [Structural variants](sv.md) |
 | `brca12-wgs pileup BAM chrom:pos` | [Bases at one position](pileup.md) |
+| `brca12-wgs build-refpack GRCh38.fa OUT.pack.gz` | [Built-in reference](build-refpack.md) |
 | `brca12-wgs --version` (or `-V`) | the version of the program |
 | `brca12-validate compare`, `brca12-validate collect` | [Validation program](validate.md) |
 

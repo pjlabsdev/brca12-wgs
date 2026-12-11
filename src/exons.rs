@@ -34,7 +34,7 @@ pub fn round(x: f64, d: usize) -> f64 {
 pub fn window_means(path: &str, reference: Option<&str>, chrom: &str, len: u64, window: u64, min_mapq: u8) -> io::Result<Vec<f64>> {
     let nwin = len.div_ceil(window) as usize;
     let mut sums = vec![0u64; nwin];
-    reads::fetch(path, reference, &format!("{chrom}:1-{len}"), &mut |r: &Read| {
+    reads::fetch_depth(path, reference, &format!("{chrom}:1-{len}"), &mut |r: &Read| {
         if r.flags & 0x704 != 0 || r.mapq < min_mapq {
             return;
         }

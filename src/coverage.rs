@@ -54,7 +54,7 @@ pub fn depth(path: &str, reference: Option<&str>, chrom: &str, start: u64, end: 
     // fragments whose two mates may overlap: blocks kept until both mates are seen
     let mut open: HashMap<Vec<u8>, Vec<(u64, u64)>> = HashMap::new();
     let region = format!("{chrom}:{}-{}", start + 1, end);
-    reads::fetch(path, reference, &region, &mut |r: &Read| {
+    reads::fetch_depth(path, reference, &region, &mut |r: &Read| {
         if r.flags & flt.exclude != 0 {
             return;
         }

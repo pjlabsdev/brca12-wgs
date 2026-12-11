@@ -423,8 +423,10 @@ fn in_regions(regions: &[Region], chrom: &str, pos: i64) -> bool {
 /// (BRCA12_SV_FLANK, bp; 0 = only the gene region as before). A deletion of a whole gene has both
 /// breakpoints outside the gene: simulated whole-gene deletions of BRCA1 (145 kb) and BRCA2 (105 kb)
 /// and one of 400 kb around BRCA1 were missed with the gene region alone. 1.1 ran Manta +/- 1 Mb.
+pub const DEFAULT_SV_FLANK: i64 = 250_000;
+
 pub fn sv_flank() -> i64 {
-    std::env::var("BRCA12_SV_FLANK").ok().and_then(|v| v.parse().ok()).unwrap_or(250_000)
+    std::env::var("BRCA12_SV_FLANK").ok().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_SV_FLANK)
 }
 
 /// the gene an event overlaps (any part of start..end), else the gene at its start
@@ -985,18 +987,16 @@ fn has_sig(d: &Value, s: &str) -> bool {
 
 /// all signatures of the gene regions (the JSON list of 1.1's insertion_signals.json)
 pub fn signals(path: &str, reference: &str, regions_bed: &[(String, u64, u64, String)]) -> io::Result<Vec<Value>> {
-    let names: Vec<String> = reads::contigs(path, Some(reference))?.into_iter().map(|c| c.0).collect();
+    let names: Vec<String> = reads::contigs(path, crate::refseq::for_reads(reference))?.into_iter().map(|c| c.0).collect();
     let regions: Vec<Region> = regions_bed.iter().map(|(c, s, e, g)| (c.clone(), *s as i64, *e as i64, g.clone())).collect();
     let mut recs: Vec<Rec> = vec![];
     for (c, s, e, _) in &regions {
-        reads::fetch(path, Some(reference), &format!("{c}:{}-{e}", s + 1), &mut |r: &Read| recs.push(to_rec(r, &names)))?;
+        reads::fetch(path, crate::refseq::for_reads(reference), &format!("{c}:{}-{e}", s + 1), &mut |r: &Read| recs.push(to_rec(r, &names)))?;
     }
     // reference of the gene regions (as samtools faidx chrom:start-end)
-    let mut fa = noodles::fasta::io::indexed_reader::Builder::default().build_from_path(reference)?;
     let mut fasta: HashMap<String, (i64, Vec<u8>)> = HashMap::new();
     for (c, s, e, _) in &regions {
-        let region: noodles::core::Region = format!("{c}:{}-{e}", s + 1).parse().map_err(io::Error::other)?;
-        let seq: Vec<u8> = fa.query(&region)?.sequence().as_ref().iter().map(|b| b.to_ascii_uppercase()).collect();
+        let seq: Vec<u8> = crate::refseq::fetch(reference, c, *s as u64, *e as u64)?;
         fasta.insert(c.clone(), (s + 1, seq));
     }
     let kmers = alu_kmers();
@@ -1101,7 +1101,7 @@ pub fn signals(path: &str, reference: &str, regions_bed: &[(String, u64, u64, St
     let mut wide_recs: Vec<Rec> = vec![];
     if flank > 0 {
         for (c, s, e, _) in &wide {
-            reads::fetch(path, Some(reference), &format!("{c}:{}-{e}", s + 1), &mut |r: &Read| wide_recs.push(to_rec(r, &names)))?;
+            reads::fetch(path, crate::refseq::for_reads(reference), &format!("{c}:{}-{e}", s + 1), &mut |r: &Read| wide_recs.push(to_rec(r, &names)))?;
         }
     }
     let (sv_recs, sv_regions) = if flank > 0 { (&wide_recs, &wide) } else { (&recs, &regions) };

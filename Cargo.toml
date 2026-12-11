@@ -7,6 +7,7 @@ license = "MIT"
 repository = "https://github.com/pjlabsdev/brca12-wgs"
 
 [dependencies]
+md-5 = "0.11"
 flate2 = "1.1.11"
 indexmap = "2.14"
 ahash = "0.8.12"
@@ -17,3 +18,7 @@ serde_json = { version = "1.0.154", features = ["preserve_order"] }
 
 [profile.release]
 opt-level = 3
+
+# noodles-cram 0.102.0 with one change (vendor/noodles-cram/PATCH.md): CRAM without a reference FASTA
+[patch.crates-io]
+noodles-cram = { path = "vendor/noodles-cram" }

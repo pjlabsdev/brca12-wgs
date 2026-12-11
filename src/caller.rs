@@ -543,11 +543,9 @@ static MISMAP: std::sync::LazyLock<f64> = std::sync::LazyLock::new(|| std::env::
 pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u64, p: &Params) -> io::Result<Vec<Call>> {
     let pad = 1000u64;
     let off = start.saturating_sub(pad);
-    let mut fa = noodles::fasta::io::indexed_reader::Builder::default().build_from_path(reference)?;
-    let region: noodles::core::Region = format!("{chrom}:{}-{}", off + 1, end + pad).parse().map_err(io::Error::other)?;
-    let rf: Vec<u8> = fa.query(&region)?.sequence().as_ref().iter().map(|b| b.to_ascii_uppercase()).collect();
+    let rf: Vec<u8> = crate::refseq::fetch(reference, chrom, off, end + pad)?;
     let mut rs: Vec<Read> = vec![];
-    reads::fetch(path, Some(reference), &format!("{chrom}:{}-{}", start + 1, end), &mut |r: &Read| {
+    reads::fetch(path, crate::refseq::for_reads(reference), &format!("{chrom}:{}-{}", start + 1, end), &mut |r: &Read| {
         if usable(r, p) {
             let mut r = r.clone();
             clip_read(&mut r);

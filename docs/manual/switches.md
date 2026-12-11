@@ -30,6 +30,7 @@ again. After the change is confirmed on unseen data, the switch is removed in th
 | `BRCA12_STUTTER_CAP` | 2.0 | log10 a read can argue against an indel allele in a repeat tract of 10 bp or more |
 | `BRCA12_SV_FLANK` | 250000 | bp around each gene in which deletions and inversions are searched from read pairs and split reads (also aligned from FASTQ); `0`: only the gene region (gene +/- 2 kb from FASTQ) |
 | `BRCA12_CNV_GATE` | on | `0`: exon copy number without the GC gate |
+| `BRCA12_LIFT37` | on | GRCh37 BAM/CRAM (hs37d5, hg19) are lifted to GRCh38 while they are read; `0`: refused (BW-E019) |
 
 ## Debugging and tests
 

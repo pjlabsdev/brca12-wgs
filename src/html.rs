@@ -191,9 +191,12 @@ fn render_one(rep: &Value, de: bool) -> String {
     } else {
         format!("<span class=\"warn\">{}: {}</span>", t("eingeschränkt", "limited"), limits.join(", "))
     };
-    let files = rep["input"]["files"].as_array().map(|a| {
+    let mut files = rep["input"]["files"].as_array().map(|a| {
         a.iter().filter_map(|x| x.as_str()).map(|p| esc(std::path::Path::new(p).file_name().and_then(|n| n.to_str()).unwrap_or(p))).collect::<Vec<_>>().join(", ")
     }).unwrap_or_else(|| "–".into());
+    if rep["input"]["assembly"] == "GRCh37" {
+        files = format!("{files} · {}", t("GRCh37, auf GRCh38 umgerechnet", "GRCh37, lifted to GRCh38"));
+    }
     let cov: Vec<String> = genes.iter().map(|g| format!("{} {}x", s(&g["gene"]), num(&g["coverage"]["coding_mean_depth"], 1))).collect();
     let src = &rep["annotation_sources"];
     let kv: Vec<(&str, String, String)> = vec![

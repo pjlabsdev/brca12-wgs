@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start file of brca12-wgs 2.0 (start/brca12-wgs-2-start.command) with a stand-in program: English and
-# German, paths with spaces as dragged into Terminal, reference asked once and remembered, FASTQ pair,
+# German, paths with spaces as dragged into Terminal, no reference asked (GRCh38 built in), FASTQ pair,
 # result per gene; disk dropout: the watchdog stops the run, the start file waits for the disk and
 # starts again.
 set -euo pipefail
@@ -16,8 +16,8 @@ touch "$DATA/S 1.bam" "$DATA/S 1.bam.bai" "$DATA/P_R1.fastq.gz" "$DATA/P_R2.fast
 cat > "$PKG/brca12-wgs" <<'F'
 #!/usr/bin/env bash
 [ "$1" = --version ] && { echo "brca12-wgs 2.0.0"; exit 0; }
-args=("$@"); n=${#args[@]}
-for ((i = 0; i < n; i++)); do [ "${args[$i]}" = --reference ] && { pre="${args[$((i - 1))]}"; break; }; done
+
+case "$1" in *.fastq.gz) pre="$3" ;; *) pre="$2" ;; esac
 [ -n "${FAKE_HANG:-}" ] && [ ! -e "$FAKE_HANG" ] && { touch "$FAKE_HANG"; sleep 60; exit 1; }
 case "$1" in *.fastq.gz) echo "brca12-wgs: 1000 read pairs read, 42 aligned to BRCA1/BRCA2 and the control windows (1 s)" ;; esac
 echo "args: $*"
@@ -29,19 +29,19 @@ F
 chmod +x "$PKG/brca12-wgs"
 run() { env HOME="$WORK/home" LANG=C LC_ALL=C BRCA12_NO_OPEN=1 BRCA12_NO_UPDATE="${NO_UPDATE:-1}" "$@" bash "$PKG/start.command"; }
 
-# first start: reference asked (dragged, quoted), then the BAM (backslash escapes), English
-out="$(printf '%s\n%s\n\n\n' "'$DATA/ref.fa'" "$(printf '%s' "$DATA/S 1.bam" | sed 's/ /\\ /g')" | run BRCA12_LANG=en)"
+# first start: the BAM (backslash escapes), no reference asked, English
+out="$(printf '%s\n\n\n' "$(printf '%s' "$DATA/S 1.bam" | sed 's/ /\\ /g')" | run BRCA12_LANG=en)"
 grep -q "research use only (RUO)" <<<"$out" && grep -q "Sample" <<<"$out" && grep -q "Done" <<<"$out" \
   && grep -q "BRCA1  none" <<<"$out" && ! grep -q "Probe\|Fertig" <<<"$out" || { echo "$out"; echo "English run failed"; exit 1; }
-[ "$(cat "$WORK/home/.brca12-wgs/reference")" = "$DATA/ref.fa" ] || { echo "reference not remembered"; exit 1; }
+grep -q "GRCh38, built in" <<<"$out" && ! grep -q -- "--reference" "$WORK/home/Downloads/brca12-wgs-S 1/S 1.log" || { echo "$out"; echo "reference asked or passed"; exit 1; }
 [ -s "$WORK/home/Downloads/brca12-wgs-S 1/S 1.tsv" ] && [ -s "$WORK/home/Downloads/brca12-wgs-S 1/S 1.html" ] || { ls -R "$WORK/home/Downloads"; echo "results missing"; exit 1; }
-echo "2.0 start file (English, reference asked once, paths with spaces) OK"
+echo "2.0 start file (English, no reference needed, paths with spaces) OK"
 
-# second start: reference remembered, FASTQ pair, German; a new output folder next to the first
+# second start: FASTQ pair, German; a new output folder next to the first
 out="$(printf '%s\n%s\n\n\n' "$DATA/P_R1.fastq.gz" "$DATA/P_R2.fastq.gz" | run BRCA12_LANG=de)"
 grep -q "nur für Forschung (RUO)" <<<"$out" && grep -q "Reads ausgerichtet" <<<"$out" && grep -q "Fertig" <<<"$out" \
   && ! grep -q "GRCh38-FASTA" <<<"$out" || { echo "$out"; echo "German FASTQ run failed"; exit 1; }
-grep -q "args: $DATA/P_R1.fastq.gz $DATA/P_R2.fastq.gz $WORK/home/Downloads/brca12-wgs-P/P --reference" "$WORK/home/Downloads/brca12-wgs-P/P.log" || { cat "$WORK/home/Downloads/brca12-wgs-P/P.log"; echo "FASTQ pair not passed"; exit 1; }
+grep -q "args: $DATA/P_R1.fastq.gz $DATA/P_R2.fastq.gz $WORK/home/Downloads/brca12-wgs-P/P" "$WORK/home/Downloads/brca12-wgs-P/P.log" || { cat "$WORK/home/Downloads/brca12-wgs-P/P.log"; echo "FASTQ pair not passed"; exit 1; }
 out="$(printf '%s\n%s\n\n\n' "$DATA/P_R1.fastq.gz" "$DATA/P_R2.fastq.gz" | run BRCA12_LANG=de)"
 [ -s "$WORK/home/Downloads/brca12-wgs-P-2/P.tsv" ] || { echo "earlier result overwritten"; exit 1; }
 echo "2.0 start file (German, FASTQ pair, earlier results kept) OK"
