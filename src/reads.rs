@@ -81,7 +81,8 @@ fn convert(r: &RecordBuf, tid_of: &dyn Fn(Option<usize>) -> i32) -> Option<Read>
         mate_tid: tid_of(r.mate_reference_sequence_id()),
         mate_start: r.mate_alignment_start().map(|p| p.get() as i64 - 1).unwrap_or(-1),
         tlen: r.template_length() as i64,
-        seq: r.sequence().as_ref().to_vec(),
+        // upper case: a CRAM decoded with a soft-masked FASTA (hg19) gives lower-case matched bases
+        seq: r.sequence().as_ref().to_ascii_uppercase(),
         qual: r.quality_scores().as_ref().to_vec(),
         nm: r.data().get(&noodles::sam::alignment::record::data::field::Tag::EDIT_DISTANCE).and_then(|v| v.as_int()),
         sa: r.data().get(&noodles::sam::alignment::record::data::field::Tag::OTHER_ALIGNMENTS).and_then(|v| match v {

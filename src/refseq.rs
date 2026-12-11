@@ -244,7 +244,8 @@ pub fn for_reads(reference: &str) -> Option<&str> {
 
 /// the contigs (name, length) of the reference, in the order of the FASTA index
 pub fn contigs(reference: &str) -> io::Result<Vec<(String, u64)>> {
-    if is_builtin(reference) {
+    // GRCh37 input: the contigs are those of the built-in GRCh38, not of the GRCh37 FASTA given
+    if is_builtin(reference) || forced() {
         return Ok(pack().contigs.clone());
     }
     Ok(std::fs::read_to_string(format!("{reference}.fai"))
