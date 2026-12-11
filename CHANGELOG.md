@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `CONTRIBUTING.md` and issue forms for bug reports, feature requests and validation requests; the README says which validation data are wanted most.
+- README: a "Quickstart" box and a section "Why this is different" at the top, so that a first visitor sees in a few lines how to start and what the tool does better; every number there also stands in the tables further down (test `tests/readme_top.rs`).
 - Workflow page in English, as the main page: `docs/ablauf.html` is now English (English is the base language of all PJ Labs reports, German the second language) and the German page moves to `docs/ablauf.de.html`. Both have the same schema, sections and numbers and link to each other. `tests/ablauf_de.rs` checks that both pages stay in step and that no German text is left on the English page; `tests/ablauf.rs` checks the German wording against the code on `docs/ablauf.de.html`.
 - Software report: the smallest lettering of the figures is 6.6 pt in the printed A4 PDF (before 6.1 pt); boxes and plot widths of the figures make room for it, and no label touches another or leaves its box. The released application note is unchanged.
 - Result page and workflow page: gold as text uses the design system's accent text colour (#7A5A16 light, #D4AE5C dark, at least 4.5:1); dark mode of the result page uses the design system tokens.

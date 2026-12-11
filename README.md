@@ -19,6 +19,45 @@ step by step: [docs/ablauf.html](docs/ablauf.html) (German: [docs/ablauf.de.html
 Version 1.x, the Nextflow pipeline with exome, panel and amplicon support, stays in this repository
 ([below](#version-1x-nextflow-pipeline)).
 
+## Quickstart
+
+```bash
+# macOS (Linux: brca12-wgs-2-linux-x86_64.tar.gz; Windows: the .zip and brca12-wgs-start.bat, see Start)
+curl -fsSL https://github.com/pjlabsdev/brca12-wgs/releases/latest/download/brca12-wgs-2-macos.tar.gz | tar xz
+bash brca12-wgs/brca12-wgs-start.command
+# drag a BAM, CRAM or the FASTQ pair into the window; the result page opens
+```
+
+From the command line (`open` on macOS, `xdg-open` on Linux):
+
+```bash
+brca12-wgs/brca12-wgs sample.bam out/sample
+open out/sample.html
+```
+
+Release 2.0.0 still asks once for a GRCh38 FASTA (`--reference`); the version on main has the
+part of GRCh38 it reads built in and needs none (see [CHANGELOG.md](CHANGELOG.md)).
+
+## Why this is different
+
+- **One program instead of a pipeline:** alignment, small variants, structural variants, exon
+  copy number, coverage and HGVS annotation with ClinVar and gnomAD, where version 1.x needed
+  BWA-MEM, GATK HaplotypeCaller, Manta or Delly, CNVkit, mosdepth and Ensembl VEP. Rust, no
+  Docker, no Nextflow; macOS, Linux and Windows.
+- **A verdict per gene that says what was not seen:** none, candidate, pathogenic or not
+  assessable, with every exon whose coverage is uncertain named instead of silently passed.
+- **Close to GATK HaplotypeCaller on 184 unseen genomes** (frozen version, assembly truth):
+  SNVs in exons ±20 bp 2,936 found, 1 missed, 8 false, against 2,934, 3 and 1 for GATK. The strand
+  filter added since then removes most false SNVs on development genomes; on unseen genomes it is
+  not measured yet.
+- **All 10 carriers** of pathogenic BRCA1/BRCA2 variants in the 1000 Genomes 30x data are reported
+  as pathogenic with the expected HGVS name; from FASTQ (GIAB HG001-HG007) no error in an exon.
+- **Fast:** the small-variant step takes 5.0 s wall against 6.1 s for GATK HaplotypeCaller on the
+  same reads; every run writes a log of each automatic decision, and `brca12-wgs mcp` is an MCP
+  server for agents.
+
+All numbers come from `validation/` and are explained in the section Validation below.
+
 ## Start
 
 Each release carries `brca12-wgs-2-macos.zip`, `brca12-wgs-2-linux-x86_64.zip` and
@@ -577,6 +616,11 @@ brca12-wgs 2.0 untersucht BRCA1 und BRCA2 aus Genomdaten (FASTQ, BAM oder CRAM, 
 einem Rust-Programm ohne externe Werkzeuge: kleine Varianten, Strukturvarianten, Exon-Kopienzahl
 und Abdeckung, Ergebnis je Gen als HTML (Deutsch und Englisch), TSV und JSON. Nur für Forschung
 (RUO). Ergebnisse dürfen nicht ohne klinisch validierte Bestätigung medizinisch interpretiert werden.
+
+## Contributing
+
+Bug reports, validation results and code are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+Most wanted: genomes with confirmed large deletions or duplications of BRCA1/BRCA2 (MLPA), which so far were only simulated, and validation on other sequencing platforms.
 
 ## Citation
 
