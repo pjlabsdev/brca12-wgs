@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Workflow page in English: `docs/ablauf.en.html` next to the German `docs/ablauf.html`, with the same schema (English labels), the same sections and numbers; the two pages link to each other, and the README links the English page. `tests/ablauf_en.rs` checks that both pages stay in step and that no German text is left on the English page.
+- Workflow page in English, as the main page: `docs/ablauf.html` is now English (English is the base language of all PJ Labs reports, German the second language) and the German page moves to `docs/ablauf.de.html`. Both have the same schema, sections and numbers and link to each other. `tests/ablauf_de.rs` checks that both pages stay in step and that no German text is left on the English page; `tests/ablauf.rs` checks the German wording against the code on `docs/ablauf.de.html`.
 - Software report: the smallest lettering of the figures is 6.6 pt in the printed A4 PDF (before 6.1 pt); boxes and plot widths of the figures make room for it, and no label touches another or leaves its box. The released application note is unchanged.
 - Result page and workflow page: gold as text uses the design system's accent text colour (#7A5A16 light, #D4AE5C dark, at least 4.5:1); dark mode of the result page uses the design system tokens.
 - Result page: the head cell "Input" breaks between file, assembly and reference first and never inside a word; a wrapped part is indented under its text (the same in all four PJ Labs tools).
