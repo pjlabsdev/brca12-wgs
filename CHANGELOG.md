@@ -28,6 +28,14 @@
   blocks that overlap in GRCh37 (chr17:41.38-41.47 Mb) are placed through every containing block;
   a supplementary alignment must lie whole in one block. HG00096 GRCh37 BRCA slices: all result
   files equal with and without `--reference`.
+- GRCh37 checked on the 7 GIAB samples (HG001-HG007, aligned to hg19 from the same FASTQ as the
+  GRCh38 runs): hg19 BAM and the same data with hs37d5 names give byte-identical results, as do
+  GRCh37 CRAM with and without `--reference` (hg19 and hs37d5) and hg19 CRAM against hs37d5 CRAM.
+  Against GRCh38 every small variant is found with the same genotype and filter; extra in GRCh37
+  only 0 to 7 variants upstream of BRCA1 outside the exons and 3 to 5 deletion signals at
+  chr17:43.23-43.32 Mb (sequence GRCh37 lacks). Fixed on the way: with `--reference` for GRCh37 input
+  the contigs came from the GRCh37 FASTA, and a CRAM decoded with a soft-masked FASTA (hg19) gave
+  lower-case bases; read bases are now upper case.
 - Read QC without `--reference`: records without NM (CRAM written by samtools stores none) get
   their edit distance from the built-in pack, as with `--reference`. HG00096 GRCh38 CRAM slice:
   error rate 0 before, now 0.00416 = the same file as BAM with NM; all other result files equal.
