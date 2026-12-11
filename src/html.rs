@@ -198,9 +198,9 @@ fn render_one(rep: &Value, de: bool) -> String {
     let asm = if rep["input"]["assembly"] == "GRCh37" { t("GRCh37, auf GRCh38 umgerechnet", "GRCh37, lifted to GRCh38").to_string() } else { "GRCh38".to_string() };
     let refname = match rep["input"]["reference"].as_str() {
         Some(r) if !crate::refseq::is_builtin(r) => format!("{}: {}", t("Referenz", "reference"), esc(std::path::Path::new(r).file_name().and_then(|n| n.to_str()).unwrap_or(r))),
-        _ => t("Referenz: eingebaut", "reference: built in").to_string(),
+        _ => t("Referenz: eingebaut", "reference: built&nbsp;in").to_string(),
     };
-    files = format!("{files} · {asm} · {refname}");
+    files = nw_join(&[files, asm, refname]);
     let cov: Vec<String> = genes.iter().map(|g| format!("{} {}x", s(&g["gene"]), num(&g["coverage"]["coding_mean_depth"], 1))).collect();
     let src = &rep["annotation_sources"];
     let kv: Vec<(&str, String, String)> = vec![
@@ -571,4 +571,11 @@ mod tests {
         assert_eq!(date(0), "1970-01-01");
         assert_eq!(date(1_795_426_512), "2026-11-23");
     }
+}
+
+/// the parts of the head cell "Input" (file, assembly, reference): each part is an inline block, so
+/// a line breaks between parts first and a part breaks in itself only when it is wider than the cell;
+/// the separator goes with the following part (the same in all four tools)
+fn nw_join(parts: &[String]) -> String {
+    parts.iter().enumerate().map(|(i, p)| if i == 0 { p.clone() } else { format!(" <span class=\"nw\">·&nbsp;{p}</span>") }).collect()
 }
