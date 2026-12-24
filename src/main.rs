@@ -65,8 +65,9 @@ usage:
       median, status), chromosome medians and low-coverage intervals as JSON (1.1 schema)
   brca12-wgs readqc <BAM|CRAM> [--reference REF.fa] [--regions REGIONS.bed] [--padding 200]
       read statistics over the calling regions (gene regions +/- padding) like samtools stats
-  brca12-wgs call <BAM|CRAM> OUT.vcf [--reference REF.fa] [--regions BED] [--padding 200] [--sample NAME]
-      SNVs and indels in the gene regions (+/- padding) with the own caller, as VCF
+  brca12-wgs call <BAM|CRAM> OUT.vcf [--reference REF.fa] [--regions BED] [--padding 200] [--sample NAME] [--repeats FILE.tsv]
+      SNVs and indels in the gene regions (+/- padding) with the own caller, as VCF; --repeats: how
+      sure the length of every repeat is
   brca12-wgs annotate <VCF> [--reference REF.fa]
       HGVS c./p. and consequence on the MANE Select transcripts for every allele of a VCF
   brca12-wgs depth <BAM|CRAM> <chrom:start-end> [--reference REF.fa] [--min-mapq 20] [--no-mate-overlap]
@@ -332,6 +333,9 @@ fn cmd_run(args: &[String]) -> io::Result<()> {
     let part = report::write(prefix).map_err(|e| errors::err("BW-E020", e))?;
     st.end(serde_json::json!({"file": part.rsplit(['/', '\\']).next().unwrap_or(&part)}));
     let mut outputs: Vec<String> = ["html", "tsv", "variants.tsv", "exons.tsv", "sv.tsv", "json", "report.json"].iter().map(|x| format!("{prefix}.{x}")).collect();
+    if *caller::LOW_GQ {
+        outputs.insert(5, format!("{prefix}.repeats.tsv"));
+    }
     if fastq_in {
         outputs.insert(0, format!("{prefix}.bam"));
     }
@@ -376,9 +380,14 @@ fn cmd_call(args: &[String]) -> io::Result<()> {
     let mut regs: Vec<_> = regions.iter().map(|(c, s, e, _)| (c.clone(), s.saturating_sub(pad), e + pad)).collect();
     regs.sort();
     let t0 = std::time::Instant::now();
-    let mut calls = vec![];
+    let (mut calls, mut repeats) = (vec![], vec![]);
     for (c, s, e) in &regs {
-        calls.extend(caller::call_region(&input, &reference, c, *s, *e, &caller::DEFAULT)?);
+        let (v, r) = caller::call_region(&input, &reference, c, *s, *e, &caller::DEFAULT)?;
+        calls.extend(v);
+        repeats.extend(r);
+    }
+    if let Some(p) = arg(args, "--repeats") {
+        caller::write_repeats(&p, &repeats)?;
     }
     let contigs = reads::contigs(&input, refseq::for_reads(&reference))?;
     caller::write_vcf(&out, &sample, &contigs, &calls)?;

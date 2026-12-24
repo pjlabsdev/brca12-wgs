@@ -125,13 +125,15 @@ fn classify(cv: Option<&crate::annot::ClinVar>, faf: Option<f64>, lof: bool) -> 
 }
 
 /// small variants of the gene regions (+/- padding) with HGVS, consequence, ClinVar and gnomAD
-pub fn variants(input: &str, reference: &str, regions: &Bed, padding: u64, tables: &Tables) -> io::Result<Vec<VariantRow>> {
+pub fn variants(input: &str, reference: &str, regions: &Bed, padding: u64, tables: &Tables) -> io::Result<(Vec<VariantRow>, Vec<caller::Repeat>)> {
     let txs = hgvs::Tx::load(reference)?;
     let mut regs: Vec<(String, u64, u64)> = regions.iter().map(|(c, s, e, _)| (c.clone(), s.saturating_sub(padding), e + padding)).collect();
     regs.sort();
-    let mut rows = vec![];
+    let (mut rows, mut repeats) = (vec![], vec![]);
     for (c, s, e) in &regs {
-        for call in caller::call_region(input, reference, c, *s, *e, &caller::DEFAULT)? {
+        let (calls, found) = caller::call_region(input, reference, c, *s, *e, &caller::DEFAULT)?;
+        repeats.extend(found);
+        for call in calls {
             let pos = call.allele.pos + 1;
             let mut alts = vec![(call.allele.alt.clone(), 1u8)];
             if let Some(a2) = &call.alt2 {
@@ -172,7 +174,7 @@ pub fn variants(input: &str, reference: &str, regions: &Bed, padding: u64, table
         }
     }
     rows.sort_by(|a, b| (a.chrom.as_str(), a.pos, a.alt.as_str()).cmp(&(b.chrom.as_str(), b.pos, b.alt.as_str())));
-    Ok(rows)
+    Ok((rows, repeats))
 }
 
 const VARIANT_COLUMNS: &str = "gene\tchrom\tpos\tref\talt\tgenotype\tzygosity\tfilter\tqual\tgq\tdepth\tref_reads\talt_reads\tallele_fraction\thgvs_c\thgvs_p\tconsequence\texon\tintron\tclinvar_id\tclinvar_significance\tclinvar_review\tclinvar_stars\tgnomad_present\tgnomad_faf95\tgnomad_population\tgnomad_dataset\tclass\tin_gene_region";
@@ -381,8 +383,11 @@ pub fn run(r: &Run) -> io::Result<Value> {
     let reference = r.reference.unwrap_or(crate::refseq::BUILTIN);
     let tables = Tables::load();
     let step = runlog::begin("small_variants");
-    let vrows = variants(r.input, reference, r.regions, r.calling_padding, &tables)?;
+    let (vrows, repeats) = variants(r.input, reference, r.regions, r.calling_padding, &tables)?;
     write_variants(&format!("{}.variants.tsv", r.prefix), &vrows)?;
+    if *caller::LOW_GQ {
+        caller::write_repeats(&format!("{}.repeats.tsv", r.prefix), &repeats)?;
+    }
     for v in vrows.iter().filter(|v| v.in_gene && (v.class == "pathogenic" || v.class == "candidate")) {
         decide(&mut decisions, "annotation", &format!("{}:{} {}>{}", v.chrom, v.pos, v.r#ref, v.alt), &v.class.to_string(),
                &format!("ClinVar {}; consequence {}; filter {}", v.clinvar.as_ref().map(|c| c.significance.as_str()).unwrap_or("not listed"), v.ann.consequence, v.filter),
@@ -583,6 +588,9 @@ pub fn run(r: &Run) -> io::Result<Value> {
         "exons": exons_json,
         "decisions": decisions,
     });
+    if *caller::LOW_GQ {
+        rep["repeats"] = repeats_json(&repeats, r.regions);
+    }
     // per cancer type: what the gene results mean (sources in assets/cancer_associations.json)
     let status: Vec<(&str, &str)> = rep["genes"]
         .as_array()
@@ -593,8 +601,24 @@ pub fn run(r: &Run) -> io::Result<Value> {
     let mut fj = File::create(format!("{}.json", r.prefix))?;
     writeln!(fj, "{}", serde_json::to_string_pretty(&rep).map_err(io::Error::other)?)?;
     std::fs::write(format!("{}.html", r.prefix), crate::html::render(&rep))?;
-    step.end(json!({"files": 6}));
+    step.end(json!({"files": 6 + *caller::LOW_GQ as u32}));
     Ok(rep)
+}
+
+/// the repeats the reads do not decide, with what they show (all repeats: PREFIX.repeats.tsv)
+fn repeats_json(repeats: &[caller::Repeat], regions: &Bed) -> Value {
+    let uncertain: Vec<Value> = repeats
+        .iter()
+        .filter(|x| !x.certain())
+        .map(|x| {
+            let gene = regions.iter().find(|(c, s, e, _)| *c == x.chrom && x.start < *e && x.end > *s).map(|b| b.3.clone());
+            let (en, de) = x.reason();
+            json!({"gene": gene, "chrom": x.chrom, "start": x.start + 1, "end": x.end, "repeat": x.unit, "reference_length": x.end - x.start,
+                   "lengths": x.len, "reads": x.support, "gq": if x.len.is_some() { json!(x.gq.round()) } else { Value::Null },
+                   "second_best_lengths": x.second, "reason": {"en": en, "de": de}})
+        })
+        .collect();
+    json!({"checked": repeats.len(), "certain": repeats.len() - uncertain.len(), "uncertain": uncertain})
 }
 
 /// input files, reference and assembly; GRCh37 input with the reads lifted and left out (src/lift.rs)

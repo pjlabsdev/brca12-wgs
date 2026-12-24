@@ -165,6 +165,67 @@ fn candidates(reads: &[Read], rf: &[u8], off: u64, p: &Params) -> HashMap<Allele
     out
 }
 
+/// Insertions of a copy of the sequence next to it (tandem duplications) and deletions of 10 to 100
+/// bases that the aligner did not write into the alignment: it cuts off the end of the read there,
+/// and the end lies on the reference a few bases back (duplication) or further on (deletion). Returns
+/// the alleles and the read ends that show them; reads: 0-based index, end of the read (true: right).
+fn clip_candidates(reads: &[Read], rf: &[u8], off: u64) -> (HashMap<Allele, Vec<usize>>, std::collections::HashSet<(usize, bool)>) {
+    const REACH: i64 = 100;
+    const MIN_SIZE: i64 = 10;
+    const MIN_END: usize = 12;
+    const MIN_READS: usize = 3;
+    let up = |b: u8| b.to_ascii_uppercase();
+    let mut found: HashMap<Allele, Vec<(usize, bool)>> = HashMap::new();
+    for (n, r) in reads.iter().enumerate() {
+        for right in [false, true] {
+            let end = if right { r.cigar.last() } else { r.cigar.first() };
+            let Some(&(Op::SoftClip, k)) = end else { continue };
+            let k = k as usize;
+            if k < MIN_END || k >= r.seq.len() {
+                continue;
+            }
+            let (clip, qual) = if right { (&r.seq[r.seq.len() - k..], &r.qual[r.seq.len() - k..]) } else { (&r.seq[..k], &r.qual[..k]) };
+            // place of the cut on the reference, and where the end lies without a gap: `d` bases
+            // further to the right than it would lie in one piece with the rest of the read
+            let cut = (if right { r.end } else { r.start }) as i64 - off as i64;
+            let good = qual.iter().filter(|&&q| q >= 18).count();
+            if good < MIN_END {
+                continue;
+            }
+            let miss = |d: i64| -> usize {
+                let s = if right { cut + d } else { cut - k as i64 + d };
+                if s < 0 || s as usize + k > rf.len() {
+                    return usize::MAX;
+                }
+                (0..k).filter(|&i| qual[i] >= 18 && up(clip[i]) != up(rf[s as usize + i])).count()
+            };
+            let mut best: Vec<(usize, i64)> = (-REACH..=REACH).map(|d| (miss(d), d)).collect();
+            best.sort();
+            // the end fits this one place and no other
+            if best[0].0 * 12 > good || best[1].0 < best[0].0 + 3 || best[0].1.abs() < MIN_SIZE {
+                continue;
+            }
+            let d = best[0].1;
+            // the haplotype is the reference up to `a`, then from `b` on
+            let (a, b) = if right { (cut, cut + d) } else { (cut + d, cut) };
+            if a < 1 || b < 1 || a.max(b) as usize > rf.len() {
+                continue;
+            }
+            let part = |x: i64, y: i64| -> Vec<u8> { rf[x as usize..y as usize].iter().map(|&b| up(b)).collect() };
+            let allele = if b < a {
+                Allele { pos: off + a as u64 - 1, r#ref: part(a - 1, a), alt: [part(a - 1, a), part(b, a)].concat() }
+            } else {
+                Allele { pos: off + a as u64 - 1, r#ref: part(a - 1, b), alt: part(a - 1, a) }
+            };
+            found.entry(normalise(allele, rf, off)).or_default().push((n, right));
+        }
+    }
+    let names = |v: &[(usize, bool)]| v.iter().map(|x| &reads[x.0].name).collect::<std::collections::HashSet<_>>().len();
+    found.retain(|_, v| names(v) >= MIN_READS);
+    let ends = found.values().flatten().cloned().collect();
+    (found.into_iter().map(|(a, v)| (a, v.into_iter().map(|x| x.0).collect())).collect(), ends)
+}
+
 /// Read clean-up before calling, as GATK HaplotypeCaller (and brca12-wgs 1.1) do: bases past the
 /// fragment end (adapter read-through, from the insert size), low-quality ends (base quality < 10)
 /// and soft-clipped poly-G read-through tails of two-colour chemistry (1.1: brca12_clip_polyg.py)
@@ -717,11 +778,14 @@ fn strand_error(sor: f64, ref_reads: u32, alt_reads: u32) -> bool {
 }
 
 static SNV_SB: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_SNV_SB").as_deref() != Ok("0"));
+/// uncertain genotypes and repeats are marked and listed
+pub static LOW_GQ: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_LOW_GQ").as_deref() != Ok("0"));
+static CLIP: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_CLIP").as_deref() != Ok("0"));
 static TRACT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_TRACT").as_deref() != Ok("0"));
 static PANEL: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_PANEL").as_deref() != Ok("0"));
 static MISMAP: std::sync::LazyLock<f64> = std::sync::LazyLock::new(|| std::env::var("BRCA12_MISMAP").ok().and_then(|v| v.parse().ok()).unwrap_or(5.0));
 
-pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u64, p: &Params) -> io::Result<Vec<Call>> {
+pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u64, p: &Params) -> io::Result<(Vec<Call>, Vec<Repeat>)> {
     let pad = 1000u64;
     let off = start.saturating_sub(pad);
     let rf: Vec<u8> = crate::refseq::fetch(reference, chrom, off, end + pad)?;
@@ -736,7 +800,24 @@ pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u6
         }
     })?;
     adjust_overlapping_mates(&mut rs);
-    let cands = candidates(&rs, &rf, off, p);
+    let mut cands = candidates(&rs, &rf, off, p);
+    // read ends cut off by the aligner that show a duplication or deletion; they are evidence like
+    // the rest of the read, other long cut ends are not
+    let mut told: std::collections::HashSet<(usize, bool)> = Default::default();
+    if *CLIP {
+        let (alleles, ends) = clip_candidates(&rs, &rf, off);
+        for (a, v) in alleles {
+            let e = cands.entry(a).or_insert((0, vec![]));
+            for n in v {
+                if !e.1.contains(&rs[n].name) {
+                    e.1.push(rs[n].name.clone());
+                    e.0 += 1;
+                }
+            }
+        }
+        told = ends.into_iter().map(|(n, right)| (&rs[n] as *const Read as usize, right)).collect();
+    }
+    let junk = |r: &Read, right: bool, k: u32| k >= p.long_clip && !told.contains(&(r as *const Read as usize, right));
     let mut keys: Vec<Allele> = cands.keys().filter(|a| a.pos >= start && a.pos < end).cloned().collect();
     keys.sort();
     // clusters of candidates
@@ -772,8 +853,8 @@ pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u6
                 .filter(|r| r.start < we0 && r.end > ws0)
                 .map(|r| {
                     // long soft clips are not used
-                    let a = match r.cigar.first() { Some(&(Op::SoftClip, k)) if k >= p.long_clip => k as usize, _ => 0 };
-                    let b = match r.cigar.last() { Some(&(Op::SoftClip, k)) if k >= p.long_clip => r.seq.len() - k as usize, _ => r.seq.len() };
+                    let a = match r.cigar.first() { Some(&(Op::SoftClip, k)) if junk(r, false, k) => k as usize, _ => 0 };
+                    let b = match r.cigar.last() { Some(&(Op::SoftClip, k)) if junk(r, true, k) => r.seq.len() - k as usize, _ => r.seq.len() };
                     let b = b.max(a);
                     (&r.seq[a..b], &r.qual[a..b])
                 })
@@ -875,10 +956,10 @@ pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u6
                 let mut q: Vec<u8> = r.qual.iter().map(|&q| if q == 0 { 0 } else if q < p.low_base_q { 6 } else { q.min(r.mapq) }).collect();
                 // long soft clips (chimeric or junk read ends) are no evidence: uninformative; short
                 // ones stay (a read ending inside a homopolymer is often clipped by a few bases)
-                if let Some(&(Op::SoftClip, k)) = r.cigar.first().filter(|c| c.1 >= p.long_clip) {
+                if let Some(&(Op::SoftClip, k)) = r.cigar.first().filter(|c| junk(r, false, c.1)) {
                     q.iter_mut().take(k as usize).for_each(|x| *x = 0);
                 }
-                if let Some(&(Op::SoftClip, k)) = r.cigar.last().filter(|c| c.1 >= p.long_clip) {
+                if let Some(&(Op::SoftClip, k)) = r.cigar.last().filter(|c| junk(r, true, c.1)) {
                     let n = q.len();
                     q.iter_mut().skip(n.saturating_sub(k as usize)).for_each(|x| *x = 0);
                 }
@@ -1175,21 +1256,140 @@ pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u6
         calls
     }).collect();
     let mut calls: Vec<Call> = per_cluster.into_iter().flatten().collect();
+    let mut repeats: Vec<Repeat> = vec![];
     if *PANEL {
-        calls = panel_calls(chrom, &rs, &rf, off, start, end, calls);
+        calls = panel_calls(chrom, &rs, &rf, off, start, end, calls, &mut repeats);
     }
     if *TRACT {
-        calls = tract_calls(chrom, &rs, &rf, off, start, end, calls);
+        calls = tract_calls(chrom, &rs, &rf, off, start, end, calls, &mut repeats);
+    }
+    for r in tandem_repeats(chrom, &rf, off, start, end) {
+        if !repeats.iter().any(|x| x.start < r.end && x.end > r.start) {
+            repeats.push(r);
+        }
+    }
+    repeats.sort_by_key(|r| r.start);
+    if *LOW_GQ {
+        mark_uncertain(&mut calls, &repeats);
     }
     calls.sort_by(|a, b| a.allele.pos.cmp(&b.allele.pos));
-    Ok(calls)
+    Ok((calls, repeats))
+}
+
+/// What the reads say about one repeat (homopolymer run of `tract.rs`, region of `panel.rs`, or
+/// another short tandem repeat), also where the genotype is the reference: a repeat the reads cannot
+/// decide would otherwise pass for a certain reference.
+#[derive(Clone, Debug)]
+pub struct Repeat {
+    pub chrom: String,
+    pub start: u64, // 0-based
+    pub end: u64,
+    /// the base of a homopolymer run, the unit of a tandem repeat, or "TA region"
+    pub unit: String,
+    /// lengths of the two alleles; none when no read shows the length or it was not measured
+    pub len: Option<[usize; 2]>,
+    /// the second best pair of lengths, `gq` (phred) less likely
+    pub second: Option<[usize; 2]>,
+    pub support: [u32; 2],
+    pub reads: u32,
+    pub gq: f64,
+}
+
+// Limits from 130 HPRC genomes (validation/certainty): below them 8 to 50 % of the statements are
+// wrong, above them less than 1 %.
+const RUN_GQ: f64 = 30.0;
+const RUN_LONGEST: usize = 23; // longer runs: 10 % wrong also with GQ >= 20
+const RUN_READS: u32 = 8; // fewer reads miss one of two lengths too easily, whatever the prior says
+const TANDEM_MIN: usize = 36; // tandem repeats of 2 to 6 bases from this length on: 6 % wrong with GQ >= 80
+const HET_GQ: u32 = 60;
+const HOM_GQ: u32 = 20;
+
+impl Repeat {
+    pub fn is_run(&self) -> bool {
+        self.unit.len() == 1
+    }
+
+    /// only a homopolymer run can be certain: in the other repeats listed 6 to 14 % are wrong at any GQ
+    pub fn certain(&self) -> bool {
+        self.is_run() && self.reads >= RUN_READS && self.gq.round() >= RUN_GQ && self.len.is_some_and(|l| l[0].max(l[1]) <= RUN_LONGEST)
+    }
+
+    pub fn status(&self) -> &'static str {
+        if self.certain() { "certain" } else { "uncertain" }
+    }
+
+    /// why the repeat is not certain (English, German)
+    pub fn reason(&self) -> (String, String) {
+        if self.certain() {
+            (String::new(), String::new())
+        } else if !self.is_run() {
+            (format!("repeat of {} bases: too long for short reads", self.end - self.start), format!("Wiederholung aus {} Basen: zu lang für kurze Reads", self.end - self.start))
+        } else if self.len.is_none() {
+            ("no read shows the length".into(), "kein Read zeigt die Länge".into())
+        } else if self.reads < RUN_READS {
+            (format!("only {} reads show the length", self.reads), format!("nur {} Reads zeigen die Länge", self.reads))
+        } else if self.gq.round() < RUN_GQ {
+            (format!("another length is almost as likely (GQ {})", self.gq.round()), format!("eine andere Länge ist fast so wahrscheinlich (GQ {})", self.gq.round()))
+        } else {
+            (format!("more than {RUN_LONGEST} equal bases: too few reads show the whole length"), format!("mehr als {RUN_LONGEST} gleiche Basen: zu wenige Reads zeigen die ganze Länge"))
+        }
+    }
+}
+
+/// tandem repeats of `rf` (0-based at `off`) with a unit of 2 to 6 bases and at least TANDEM_MIN bases
+fn tandem_repeats(chrom: &str, rf: &[u8], off: u64, start: u64, end: u64) -> Vec<Repeat> {
+    let s = rf.to_ascii_uppercase();
+    let mut out: Vec<Repeat> = vec![];
+    for unit in 2..=6 {
+        let mut i = 0;
+        while i + unit < s.len() {
+            let n = (i + unit..s.len()).take_while(|&k| s[k] == s[k - unit] && s[k] != b'N').count() + unit;
+            let (a, b) = (off + i as u64, off + (i + n) as u64);
+            // a run of one base repeats with every unit; AT x 20 is also ATAT x 10
+            let one_base = s[i..i + unit].iter().all(|x| *x == s[i]);
+            if n >= TANDEM_MIN && !one_base && a >= start && b <= end && !out.iter().any(|r| r.start < b && r.end > a) {
+                out.push(Repeat { chrom: chrom.to_string(), start: a, end: b, unit: String::from_utf8_lossy(&s[i..i + unit]).into_owned(), len: None, second: None, support: [0, 0], reads: 0, gq: 0.0 });
+            }
+            i += (n - unit).max(1);
+        }
+    }
+    out
+}
+
+/// FILTER GQ for calls that may well be wrong: in a repeat that is not certain, or with a low GQ
+fn mark_uncertain(calls: &mut [Call], repeats: &[Repeat]) {
+    for c in calls {
+        let (s, e) = (c.allele.pos, c.allele.pos + c.allele.r#ref.len() as u64);
+        let indel = c.allele.r#ref.len() != c.allele.alt.len() || c.alt2.is_some();
+        // the anchor base of an indel lies before the repeat
+        let at = repeats.iter().find(|r| r.chrom == c.chrom && s < r.end && e + indel as u64 > r.start);
+        // only the length of the run changes: its own limit
+        let in_run = |r: &Repeat| [Some(&c.allele.r#ref), Some(&c.allele.alt), c.alt2.as_ref()].into_iter().flatten().all(|x| x[1..].iter().all(|b| *b == r.unit.as_bytes()[0]));
+        let own = c.gq < if c.gt.0 == c.gt.1 { HOM_GQ } else { HET_GQ };
+        let low = match at {
+            Some(r) if !r.is_run() => true,
+            Some(r) if indel && in_run(r) => !r.certain() || (c.gq as f64) < RUN_GQ,
+            // it takes the flank of the run away, so few reads show the length: that alone is no doubt
+            Some(r) if indel => own || !Repeat { reads: r.reads.max(RUN_READS), ..r.clone() }.certain(),
+            _ => own,
+        };
+        if low {
+            c.filter = if c.filter == "PASS" { "GQ".into() } else { format!("{};GQ", c.filter) };
+        }
+    }
 }
 
 /// Calls inside the repeat regions of `panel.rs` are replaced by the genotype from known haplotypes.
-fn panel_calls(chrom: &str, rs: &[Read], rf: &[u8], off: u64, start: u64, end: u64, mut calls: Vec<Call>) -> Vec<Call> {
+fn panel_calls(chrom: &str, rs: &[Read], rf: &[u8], off: u64, start: u64, end: u64, mut calls: Vec<Call>, repeats: &mut Vec<Repeat>) -> Vec<Call> {
     for rg in crate::panel::REGIONS.iter().filter(|r| r.chrom == chrom && r.start >= start && r.end <= end) {
         let over: Vec<&Read> = rs.iter().collect();
-        let Some(g) = crate::panel::genotype(rg, &over, rf, off, pair_hmm_all) else { continue };
+        let mut site = Repeat { chrom: chrom.to_string(), start: rg.start, end: rg.end, unit: "TA region".into(), len: None, second: None, support: [0, 0], reads: 0, gq: 0.0 };
+        let Some(g) = crate::panel::genotype(rg, &over, rf, off, pair_hmm_all) else {
+            repeats.push(site);
+            continue;
+        };
+        site = Repeat { len: Some([g.alleles[0].len(), g.alleles[1].len()]), second: g.second, support: g.support, reads: g.reads, gq: g.gq, ..site };
+        repeats.push(site);
         const PAD: u64 = 20;
         let (ws, we) = (rg.start - PAD, rg.end + PAD);
         let part = |a: u64, b: u64| -> Vec<u8> { rf[(a - off) as usize..(b - off) as usize].iter().map(|x| x.to_ascii_uppercase()).collect() };
@@ -1218,7 +1418,7 @@ fn panel_calls(chrom: &str, rs: &[Read], rf: &[u8], off: u64, start: u64, end: u
 
 /// Calls inside homopolymer runs are replaced by the genotype of the run lengths the reads show
 /// (`tract.rs`); where no read shows the length, the calls of the pair-HMM stay.
-fn tract_calls(chrom: &str, rs: &[Read], rf: &[u8], off: u64, start: u64, end: u64, mut calls: Vec<Call>) -> Vec<Call> {
+fn tract_calls(chrom: &str, rs: &[Read], rf: &[u8], off: u64, start: u64, end: u64, mut calls: Vec<Call>, repeats: &mut Vec<Repeat>) -> Vec<Call> {
     let read_len = rs.iter().map(|r| r.seq.len()).max().unwrap_or(0);
     let seen: Vec<(crate::tract::Tract, _)> = crate::tract::tracts(rf, off, start, end)
         .into_par_iter()
@@ -1233,11 +1433,16 @@ fn tract_calls(chrom: &str, rs: &[Read], rf: &[u8], off: u64, start: u64, end: u
     let found: Vec<(crate::tract::Tract, crate::tract::Genotype)> = seen
         .into_iter()
         .filter_map(|(t, seen)| {
+            let mut site = Repeat { chrom: chrom.to_string(), start: t.start, end: t.end, unit: (t.base as char).to_string(), len: None, second: None, support: [0, 0], reads: 0, gq: 0.0 };
             if debug.is_some_and(|p| p + 20 > t.start && p < t.end + 20) {
                 eprintln!("run {}-{} {} slippage {slip:.2}: {seen:?}", t.start, t.end, t.base as char);
             }
-            let g = crate::tract::genotype(&seen, (t.end - t.start) as usize, read_len, slip)?;
-            Some((t, g))
+            let g = crate::tract::genotype(&seen, (t.end - t.start) as usize, read_len, slip);
+            if let Some(g) = &g {
+                site = Repeat { len: Some(g.len), second: g.second, support: g.support, reads: g.reads, gq: g.gq, ..site };
+            }
+            repeats.push(site);
+            Some((t, g?))
         })
         .collect();
     for (t, g) in &found {
@@ -1342,6 +1547,19 @@ fn tract_records(chrom: &str, t: &crate::tract::Tract, g: &crate::tract::Genotyp
     Some(Call { chrom: chrom.to_string(), allele, alt2, filter: "PASS".into(), fs: 0.0, sor: 0.0, qual: g.qual.max(0.0), gt, gq: g.gq.round() as u32, ad, dp: g.reads, pl: [0, 0, 0] })
 }
 
+/// one line per repeat: what the reads say, how sure it is, and the next best answer
+pub fn write_repeats(path: &str, repeats: &[Repeat]) -> io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::File::create(path)?;
+    writeln!(f, "chrom\tstart\tend\trepeat\treference_length\tlength_1\tlength_2\treads_1\treads_2\tgq\tstatus\tsecond_1\tsecond_2\treason")?;
+    let two = |x: &Option<[usize; 2]>| x.map_or("-\t-".into(), |v| format!("{}\t{}", v[0], v[1]));
+    for r in repeats {
+        writeln!(f, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", r.chrom, r.start + 1, r.end, r.unit, r.end - r.start, two(&r.len), r.support[0], r.support[1],
+            r.gq.round(), r.status(), two(&r.second), if r.certain() { "-".into() } else { r.reason().0 })?;
+    }
+    Ok(())
+}
+
 pub fn write_vcf(path: &str, sample: &str, contigs: &[(String, u64)], calls: &[Call]) -> io::Result<()> {
     use std::io::Write;
     let mut f = std::fs::File::create(path)?;
@@ -1360,6 +1578,9 @@ pub fn write_vcf(path: &str, sample: &str, contigs: &[(String, u64)], calls: &[C
     writeln!(f, "##FILTER=<ID=FS,Description=\"FS > 60 (SNV) or > 200 (indel)\">")?;
     if *SNV_SB {
         writeln!(f, "##FILTER=<ID=SB,Description=\"heterozygous SNV with SOR > 3 and alt reads < 30 %\">")?;
+    }
+    if *LOW_GQ {
+        writeln!(f, "##FILTER=<ID=GQ,Description=\"genotype uncertain: GQ < 60 (heterozygous) or < 20 (homozygous), homopolymer run with GQ < 30, more than 23 bases or fewer than 8 reads, other tandem repeat of 36 and more bases\">")?;
     }
     writeln!(f, "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample}")?;
     for c in calls {
@@ -1408,5 +1629,96 @@ mod stutter_tests {
         assert_eq!(tract_len(rf, 1, 3), 12);
         // no repeat: the longest stretch is a 2-base run
         assert_eq!(tract_len(b"ACGTACGGTA", 5, 1), 2);
+    }
+}
+
+#[cfg(test)]
+mod certainty_tests {
+    use super::*;
+
+    fn random(n: usize, seed: u32) -> Vec<u8> {
+        let mut x = seed;
+        (0..n).map(|_| { x = x.wrapping_mul(1664525).wrapping_add(1013904223); b"ACGT"[(x >> 24) as usize % 4] }).collect()
+    }
+
+    fn read(name: usize, start: u64, seq: &[u8], cigar: Vec<(Op, u32)>) -> Read {
+        let on_ref: u32 = cigar.iter().filter(|c| c.0 != Op::SoftClip).map(|c| c.1).sum();
+        Read { name: name.to_string().into_bytes(), flags: 0, tid: 0, start, end: start + on_ref as u64, mapq: 60, cigar, mate_tid: 0, mate_start: -1, tlen: 0, seq: seq.to_vec(), qual: vec![37; seq.len()], nm: None, sa: None }
+    }
+
+    #[test]
+    fn cut_off_read_ends_give_the_duplication_and_the_deletion() {
+        // as BRCA2 chr13:32383102, a tandem duplication of 32 bases the aligner writes as clipped ends
+        let rf = random(600, 7);
+        let dup = [&rf[..300], &rf[268..]].concat();
+        let del = [&rf[..300], &rf[340..]].concat();
+        for (hap, change) in [(&dup, 32i64), (&del, -40)] {
+            let reads: Vec<Read> = (0..4).map(|i| {
+                let s = 200 + 5 * i;
+                read(i, 1000 + s as u64, &hap[s..s + 130], vec![(Op::Match, (300 - s) as u32), (Op::SoftClip, (s - 170) as u32)])
+            }).collect();
+            let (found, ends) = clip_candidates(&reads, &rf, 1000);
+            assert_eq!(found.len(), 1);
+            let a = found.keys().next().unwrap();
+            assert_eq!(a.alt.len() as i64 - a.r#ref.len() as i64, change);
+            let (s, e) = ((a.pos - 1000) as usize, (a.pos - 1000) as usize + a.r#ref.len());
+            assert_eq!([&rf[..s], &a.alt[..], &rf[e..]].concat(), *hap);
+            assert_eq!(ends.len(), 4);
+            // two reads are not enough
+            assert!(clip_candidates(&reads[..2], &rf, 1000).0.is_empty());
+        }
+        // ends that lie nowhere near stay without a candidate
+        let noise: Vec<Read> = (0..4).map(|i| read(i, 1200, &[&rf[200..300], &random(30, 99)[..]].concat(), vec![(Op::Match, 100), (Op::SoftClip, 30)])).collect();
+        assert!(clip_candidates(&noise, &rf, 1000).0.is_empty());
+    }
+
+    fn run(len: [usize; 2], gq: f64) -> Repeat {
+        Repeat { chrom: "chr17".into(), start: 100, end: 115, unit: "A".into(), len: Some(len), second: Some([15, 15]), support: [10, 10], reads: 20, gq }
+    }
+
+    fn call(pos: u64, r: &str, a: &str, gt: (u8, u8), gq: u32) -> Call {
+        Call { chrom: "chr17".into(), allele: Allele { pos, r#ref: r.into(), alt: a.into() }, alt2: None, filter: "PASS".into(), fs: 0.0, sor: 0.0, qual: 100.0, gt, gq, ad: (10, 10), dp: 20, pl: [0, 0, 0] }
+    }
+
+    #[test]
+    fn a_repeat_is_certain_only_when_the_reads_decide() {
+        assert!(run([14, 15], 30.0).certain() && run([23, 23], 99.0).certain());
+        assert!(!run([14, 15], 29.0).certain() && !run([15, 24], 99.0).certain());
+        assert!(!Repeat { reads: 7, ..run([15, 15], 99.0) }.certain());
+        assert!(!Repeat { len: None, ..run([15, 15], 99.0) }.certain());
+        assert!(!Repeat { unit: "AC".into(), ..run([15, 15], 99.0) }.certain());
+        assert!(run([14, 15], 30.0).reason().0.is_empty() && !run([15, 24], 99.0).reason().0.is_empty());
+    }
+
+    #[test]
+    fn uncertain_genotypes_get_the_filter() {
+        let mark = |c: Call, r: Repeat| { let mut v = [c]; mark_uncertain(&mut v, &[r]); v[0].filter.clone() };
+        let (sure, unsure) = (run([14, 15], 60.0), run([14, 15], 8.0));
+        // an insertion and a deletion at the anchor base before the run, and right behind it
+        for (r, a) in [("G", "GA"), ("GA", "G")] {
+            assert_eq!(mark(call(99, r, a, (0, 1), 45), sure.clone()), "PASS");
+            assert_eq!(mark(call(99, r, a, (0, 1), 45), unsure.clone()), "GQ");
+        }
+        assert_eq!(mark(call(115, "G", "GC", (0, 1), 99), unsure.clone()), "PASS");
+        // the base behind the run deleted: not a length of the run
+        assert_eq!(mark(call(114, "AG", "A", (0, 1), 41), sure.clone()), "GQ");
+        assert_eq!(mark(call(114, "AG", "A", (0, 1), 70), sure.clone()), "PASS");
+        let few = Repeat { reads: 5, ..sure.clone() };
+        assert_eq!(mark(call(113, "AAG", "A", (0, 1), 99), few.clone()), "PASS");
+        assert_eq!(mark(call(99, "GA", "G", (0, 1), 99), few), "GQ");
+        // elsewhere the genotype quality decides
+        assert_eq!(mark(call(300, "G", "C", (0, 1), 59), unsure.clone()), "GQ");
+        assert_eq!(mark(call(300, "G", "C", (0, 1), 60), unsure.clone()), "PASS");
+        assert_eq!(mark(call(300, "G", "C", (1, 1), 30), unsure.clone()), "PASS");
+        assert_eq!(mark(call(300, "G", "C", (1, 1), 19), unsure.clone()), "GQ");
+        assert_eq!(mark(Call { filter: "QD".into(), ..call(300, "G", "C", (0, 1), 5) }, unsure), "QD;GQ");
+    }
+
+    #[test]
+    fn long_tandem_repeats_are_listed_once() {
+        let rf = [random(60, 3), b"AC".repeat(20), random(60, 4), b"A".repeat(40), random(60, 5), b"CAA".repeat(8), random(60, 6)].concat();
+        let v = tandem_repeats("chr17", &rf, 1000, 1000, 1000 + rf.len() as u64);
+        assert_eq!(v.len(), 1);
+        assert!(v[0].unit.len() == 2 && v[0].end - v[0].start >= 40 && v[0].start.abs_diff(1060) < 3);
     }
 }

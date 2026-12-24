@@ -32,7 +32,7 @@ Research use only.
 
 | File | Page |
 |---|---|
-| `PREFIX.tsv`, `PREFIX.variants.tsv`, `PREFIX.exons.tsv`, `PREFIX.sv.tsv`, `PREFIX.json` (`genome.brca12.v2`), `PREFIX.html`, `PREFIX.bam` | [Output](../output-2.md) |
+| `PREFIX.tsv`, `PREFIX.variants.tsv`, `PREFIX.exons.tsv`, `PREFIX.sv.tsv`, `PREFIX.repeats.tsv`, `PREFIX.json` (`genome.brca12.v2`), `PREFIX.html`, `PREFIX.bam` | [Output](../output-2.md) |
 | `PREFIX.report.json` (`genome.report.v1`) | [Report part](report.md) |
 | `PREFIX.log.jsonl`, `PREFIX.log.txt` | [Run log](log.md) |
 | error codes `BW-Ennn` | [Error codes](errors.md) |

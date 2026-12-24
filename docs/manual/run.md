@@ -46,7 +46,7 @@ Before the first read the program checks the input, its index, the reference and
 the output folder can be written ([error codes](errors.md) BW-E010 to BW-E020). FASTQ input survives
 short I/O errors (pause, reopen, continue; `BRCA12_IO_RETRIES`).
 
-Written: `OUTPREFIX.tsv`, `.variants.tsv`, `.exons.tsv`, `.sv.tsv`, `.json`, `.html` (see
+Written: `OUTPREFIX.tsv`, `.variants.tsv`, `.exons.tsv`, `.sv.tsv`, `.repeats.tsv`, `.json`, `.html` (see
 [output](../output-2.md)), the [report part](report.md) `OUTPREFIX.report.json` and the
 [run log](log.md) `OUTPREFIX.log.jsonl` / `.log.txt`.
 

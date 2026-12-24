@@ -26,5 +26,20 @@ will:
   changed one repeat step at a time as long as the reads ask for it. Reads that fit no known
   sequence come from other TA repeats of the genome and are left out.
 
-Records of these two steps have FS and SOR 0.000. `BRCA12_TRACT=0` and `BRCA12_PANEL=0` switch the
+**Variants the aligner cut off.** At a duplication or deletion of 10 to 100 bases the aligner often
+cuts off the end of the read instead of writing the gap. Where at least three reads end at the same
+place and the cut ends lie on the reference at one other place within 100 bases, the duplication or
+deletion between the two is a candidate like those of the alignments. `BRCA12_CLIP=0` switches this
+off.
+
+**Uncertain stays uncertain.** A genotype that may well be wrong gets FILTER `GQ`: GQ below 60 for a
+heterozygous and below 20 for a homozygous genotype; an indel in a homopolymer run whose length has a
+GQ below 30, is over 23 bases or is shown by fewer than 8 reads; everything in the TA repeat region and in other tandem repeats (unit of
+2 to 6 bases) of 36 bases and more. A repeat the reads do not decide is also listed when the
+reference is stated there: `--repeats FILE.tsv` writes one line per repeat with the lengths, the
+reads for each, the GQ, `certain` or `uncertain` with the reason, and the next best lengths (columns in
+[Output](../output-2.md)). `BRCA12_LOW_GQ=0` switches filter and list off. The limits come from 130
+genomes: `validation/certainty`.
+
+Records of the two repeat steps have FS and SOR 0.000. `BRCA12_TRACT=0` and `BRCA12_PANEL=0` switch the
 steps off ([switches](switches.md)); the measurement is in `validation/fewer_errors`.

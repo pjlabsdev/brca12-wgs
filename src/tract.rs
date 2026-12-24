@@ -26,6 +26,7 @@ pub struct Genotype {
     pub len: [usize; 2],
     pub qual: f64, // phred: how much less likely the reference on both chromosomes is
     pub gq: f64,   // phred: how much less likely the second best genotype is
+    pub second: Option<[usize; 2]>,
     pub support: [u32; 2],
     pub reads: u32,
 }
@@ -277,7 +278,7 @@ pub fn genotype(seen: &BTreeMap<(Kind, usize), u32>, ref_len: usize, read_len: u
             support[(likelihood(k, l, b, slip) > likelihood(k, l, a, slip)) as usize] += n;
         }
     }
-    Some(Genotype { len: [a, b], qual: phred(reference), gq: all.get(1).map_or(99.0, |g| phred(g.0)).min(99.0), support, reads: support[0] + support[1] })
+    Some(Genotype { len: [a, b], qual: phred(reference), gq: all.get(1).map_or(99.0, |g| phred(g.0)).min(99.0), second: all.get(1).map(|g| [g.1, g.2]), support, reads: support[0] + support[1] })
 }
 
 #[cfg(test)]
