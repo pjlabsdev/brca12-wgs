@@ -380,7 +380,7 @@ fn render_one(rep: &Value, de: bool) -> String {
     let steps: Vec<String> = vec![
         format!("{} {} · {} {} %, {} {} %, {} {}.", t("Reads aus", "Reads from"), files_plain(rep), t("davon ausgerichtet", "mapped"), num(&rq["mapped_pct"], 2), t("Duplikate", "duplicates"), num(&rq["duplicate_pct"], 2), t("mittlere Insertgröße", "mean insert size"), num(&rq["mean_insert_size"], 0)),
         t("Abdeckung je Exon mit Mapping-Qualität ab 20, die Überlappung zweier Lesepaar-Hälften einmal gezählt; Exons unter 20x im Mittel oder unter 95 % der Basen ab 20x gelten als unsicher.", "Coverage per exon with mapping quality 20 or more, the overlap of two mates counted once; exons below 20x mean or below 95 % of bases at 20x count as uncertain.").into(),
-        t("Kleine Varianten (SNVs, Indels) mit dem eigenen Varianten-Caller: lokale Neuassemblierung, Paar-HMM, Genotypisierung je Allel wie GATK HaplotypeCaller; Filter QD und FS.", "Small variants (SNVs, indels) with the own variant caller: local reassembly, pair-HMM, per-allele genotyping as GATK HaplotypeCaller; filters QD and FS.").into(),
+        t("Kleine Varianten (SNVs, Indels) mit dem eigenen Varianten-Caller: lokale Neuassemblierung, Paar-HMM, Genotypisierung je Allel wie GATK HaplotypeCaller; Filter QD, FS, SB und GQ (Genotyp unsicher).", "Small variants (SNVs, indels) with the own variant caller: local reassembly, pair-HMM, per-allele genotyping as GATK HaplotypeCaller; filters QD, FS, SB and GQ (genotype uncertain).").into(),
         format!("{} {} · {}.", t("Annotation: HGVS c./p. und Konsequenz auf den MANE-Select-Transkripten (gegen Ensembl VEP 116 geprüft, 99,97 % gleich), ClinVar und die gnomAD-Filterhäufigkeit FAF95. Quellen:", "Annotation: HGVS c./p. and consequence on the MANE Select transcripts (checked against Ensembl VEP 116, 99.97 % equal), ClinVar and the gnomAD filtering allele frequency FAF95. Sources:"), s(&src["clinvar"]), s(&src["gnomad"])),
         t("Bewertung: Als pathogen zählt eine Variante nur mit ClinVar-Einstufung pathogen oder wahrscheinlich pathogen (nicht widersprüchlich) oder als bekannte pathogene Gründermutation. Funktionsverlust (Frameshift, Stopp, Spleißstelle ±1/2, Startverlust), nicht gutartig und seltener als 0,1 % in gnomAD, gilt als Kandidat. Das Programm vergibt keine eigene ACMG-Einstufung.", "Evaluation: a variant counts as pathogenic only with a ClinVar classification pathogenic or likely pathogenic (not conflicting) or as a known pathogenic founder allele. Loss of function (frameshift, stop, splice site +/-1/2, start loss), not benign and rarer than 0.1 % in gnomAD, counts as a candidate. The program gives no own ACMG classification.").into(),
         t("Exon-Deletionen und -Duplikationen: Tiefe je Exon gegen 80 Referenzgenome (1000 Genomes, 30x) mit Hidden-Markov-Modell und Allelbalance; gilt für 30x-PCR-freie Illumina-Genome.", "Exon deletions and duplications: depth per exon against 80 reference genomes (1000 Genomes, 30x) with a hidden Markov model and allele balance; valid for 30x PCR-free Illumina genomes.").into(),
@@ -417,6 +417,19 @@ fn render_one(rep: &Value, de: bool) -> String {
         }
         h.push_str(&format!("<details><summary><b>{gene}</b> <span class=\"note\">{} {}</span></summary><table><thead><tr><th>{}</th><th>HGVS</th><th>{}</th><th>{}</th><th>ClinVar</th><th class=\"num\">gnomAD FAF95</th><th>{}</th></tr></thead><tbody>\n{rows}</tbody></table></details>\n",
             mine.len(), t("Allele", "alleles"), t("Position", "Position"), t("Konsequenz", "Consequence"), t("Genotyp, Reads", "Genotype, reads"), t("Einstufung", "Class")));
+    }
+
+    // repeats the reads do not decide
+    if let Some(list) = rep["repeats"]["uncertain"].as_array() {
+        h.push_str(&format!("<h2>{}</h2>\n<p class=\"note\">{}</p>\n", t("Unsichere Wiederholungen", "Uncertain repeats"), t(
+            "Stellen, an denen kurze Reads die Länge nicht sicher zeigen, auch wenn dort die Referenz angegeben ist. Varianten an diesen Stellen und andere mit unsicherem Genotyp tragen FILTER GQ. Alle geprüften Wiederholungen stehen in PREFIX.repeats.tsv.",
+            "Places where short reads do not show the length for certain, also where the reference is stated. Variants at these places and others with an uncertain genotype carry FILTER GQ. All repeats checked are in PREFIX.repeats.tsv.")));
+        let two = |v: &Value| v.as_array().map(|a| format!("{}/{}", s(&a[0]), s(&a[1]))).unwrap_or_else(|| "–".into());
+        let rows: String = list.iter().map(|x| format!("<tr><td class=\"mono\">{}<span class=\"full\">{} × {}</span></td><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"wrap\">{}</td></tr>\n",
+            s(&x["start"]), s(&x["repeat"]), s(&x["reference_length"]), x["gene"].as_str().map(esc).unwrap_or_else(|| "–".into()), two(&x["lengths"]), if x["lengths"].is_null() { "–".into() } else { two(&x["reads"]) }, two(&x["second_best_lengths"]),
+            s(&x["reason"][if de { "de" } else { "en" }]))).collect();
+        h.push_str(&format!("<details><summary><b>{}</b> <span class=\"note\">{} {}</span></summary><table><thead><tr><th>{}</th><th>{}</th><th class=\"num\">{}</th><th class=\"num\">{}</th><th class=\"num\">{}</th><th style=\"min-width:15em\">{}</th></tr></thead><tbody>\n{rows}</tbody></table></details>\n",
+            list.len(), t("unsicher von", "uncertain of"), s(&rep["repeats"]["checked"]), t("Position, Referenz", "Position, reference"), t("Gen", "Gene"), t("Länge der Allele", "Allele lengths"), t("Reads je Allel", "Reads per allele"), t("Nächstbeste Längen", "Next best lengths"), t("Grund", "Reason")));
     }
 
     let n = nfig();
@@ -520,7 +533,7 @@ fn render_one(rep: &Value, de: bool) -> String {
         s(&rep["version"]), t("alle Versionen", "all versions"), t("Zitieren", "Cite"), s(&rep["version"])));
     h.push_str(&format!("<p>{}: <a href=\"{SOURCE}\">{SOURCE}</a></p>\n<p>{}</p>\n<p>{}</p>\n</footer>\n",
         t("Quelltext", "Source code"),
-        t("Alle Einzelwerte stehen in den Dateien .tsv, .variants.tsv, .exons.tsv, .sv.tsv und .json neben dieser Seite.", "All values are in the files .tsv, .variants.tsv, .exons.tsv, .sv.tsv and .json next to this page."),
+        t("Alle Einzelwerte stehen in den Dateien .tsv, .variants.tsv, .exons.tsv, .sv.tsv, .repeats.tsv und .json neben dieser Seite.", "All values are in the files .tsv, .variants.tsv, .exons.tsv, .sv.tsv, .repeats.tsv and .json next to this page."),
         t("Nur für Forschung (RUO). Kein Medizinprodukt. Vor jeder medizinischen Entscheidung sind die Bestätigung in einem akkreditierten Labor und eine humangenetische Beratung nötig.",
           "Research use only (RUO). Not a medical device. Any medical decision needs confirmation in an accredited laboratory and genetic counselling.")));
     h

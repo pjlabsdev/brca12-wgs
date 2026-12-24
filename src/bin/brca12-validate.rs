@@ -23,7 +23,7 @@ usage:
   brca12-validate compare --sample S --calls CALLS.vcf[.gz] --truth TRUTH.vcf[.gz]
       --truth-bed CONFIDENT.bed --regions assets/brca12_regions.bed
       --exons assets/brca12_exons.bed --reference GRCh38.fa --outdir DIR
-      [--targets TARGETS.bed] [--hp-strata N]
+      [--targets TARGETS.bed] [--hp-strata N] [--repeats REPEATS.tsv]
   brca12-validate collect --out TABLE.tsv [--region gene_loci] [--runtimes TIMES.tsv]
       SAMPLE=DIR [SAMPLE=DIR ...]
       (DIR holds benchmark/summary.json and optionally SAMPLE.exons.tsv; TIMES.tsv has
@@ -246,6 +246,7 @@ struct Record {
     snv: bool,
     indel: bool,
     text: String, // CHROM POS REF ALT GT as in the VCF, for records.tsv
+    uncertain: bool, // FILTER GQ, read only with --repeats
 }
 
 fn trim(pos0: i64, r: &[u8], a: &[u8]) -> Allele {
@@ -274,8 +275,9 @@ fn open_text(path: &str) -> Result<Box<dyn BufRead>, String> {
     Ok(if gz { Box::new(BufReader::new(MultiGzDecoder::new(probe))) } else { Box::new(probe) })
 }
 
-/// Reads genotyped, non-filtered records on the chromosomes in `chroms`.
-fn read_vcf(path: &str, chroms: &[String], pass_only: bool) -> Result<Vec<Record>, String> {
+/// Reads genotyped, non-filtered records on the chromosomes in `chroms`; with `keep_gq` also those
+/// whose only filter is GQ (stated, but marked as uncertain).
+fn read_vcf(path: &str, chroms: &[String], pass_only: bool, keep_gq: bool) -> Result<Vec<Record>, String> {
     let mut out = Vec::new();
     for line in open_text(path)?.lines() {
         let line = line.map_err(|e| format!("{path}: {e}"))?;
@@ -286,7 +288,7 @@ fn read_vcf(path: &str, chroms: &[String], pass_only: bool) -> Result<Vec<Record
         if f.len() < 10 || !chroms.iter().any(|c| c == f[0]) {
             continue;
         }
-        if pass_only && !(f[6] == "PASS" || f[6] == ".") {
+        if pass_only && !(f[6] == "PASS" || f[6] == "." || (keep_gq && f[6] == "GQ")) {
             continue;
         }
         let pos: i64 = f[1].parse().map_err(|_| format!("{path}: bad POS"))?;
@@ -328,7 +330,7 @@ fn read_vcf(path: &str, chroms: &[String], pass_only: bool) -> Result<Vec<Record
             continue;
         }
         let text = format!("{}\t{}\t{}\t{}\t{}", f[0], pos, f[3], f[4], gt);
-        out.push(Record { chrom: f[0].to_string(), span: (pos0, pos0 + r.len() as i64), haps, alleles, snv, indel, text });
+        out.push(Record { chrom: f[0].to_string(), span: (pos0, pos0 + r.len() as i64), haps, alleles, snv, indel, text, uncertain: keep_gq && f[6] == "GQ" });
     }
     Ok(out)
 }
@@ -709,6 +711,49 @@ fn evaluate(label: &str, reg: &[Region], truth: &[Record], calls: &[Record], mt:
     rows
 }
 
+/// places a caller lists as uncertain (`brca12-wgs call --repeats`): 0-based spans per chromosome
+fn uncertain_repeats(path: &str) -> Result<Vec<(String, i64, i64)>, String> {
+    let mut out = vec![];
+    for line in open_text(path)?.lines() {
+        let line = line.map_err(|e| format!("{path}: {e}"))?;
+        let f: Vec<&str> = line.split('\t').collect();
+        if f.len() > 10 && f[0] != "chrom" && f[10] != "certain" {
+            let n = |k: usize| f[k].parse::<i64>().map_err(|_| format!("{path}: bad number {}", f[k]));
+            out.push((f[0].to_string(), n(1)? - 1, n(2)?));
+        }
+    }
+    Ok(out)
+}
+
+/// A truth record counts as marked when it lies in a repeat listed as uncertain or under a call with
+/// FILTER GQ.
+fn marked(r: &Record, calls: &[Record], open: &[(String, i64, i64)]) -> bool {
+    // an insertion at the border of a span touches it
+    let touches = |c: &str, s: i64, e: i64| r.chrom == c && r.alleles.iter().any(|a| a.start <= e && a.end >= s && (a.start == a.end || (a.start < e && a.end > s)));
+    open.iter().any(|(c, s, e)| touches(c, *s, *e)) || calls.iter().any(|c| c.uncertain && touches(&c.chrom, c.span.0, c.span.1))
+}
+
+/// How often a statement that passes as certain is wrong: calls and truth records, right or wrong,
+/// each split by whether the caller marked it.
+fn certainty(sets: &[(&str, Vec<Region>)], truth: &[Record], calls: &[Record], mt: &Matches, open: &[(String, i64, i64)]) -> String {
+    let mut out = String::from("region\ttype\tstated\tright_calls\twrong_calls\tfound\tmissed\n");
+    for (label, reg) in sets {
+        for (kind, snv) in [("SNV", true), ("INDEL", false)] {
+            let mut n = [[0u32; 4]; 2];
+            for (k, r) in calls.iter().enumerate().filter(|(_, r)| r.snv == snv && in_regions(r, reg)) {
+                n[r.uncertain as usize][!mt.cm[k] as usize] += 1;
+            }
+            for (k, r) in truth.iter().enumerate().filter(|(_, r)| r.snv == snv && in_regions(r, reg)) {
+                n[marked(r, calls, open) as usize][2 + !mt.tm[k] as usize] += 1;
+            }
+            for (name, v) in ["certain", "uncertain"].iter().zip(n) {
+                out += &format!("{label}\t{kind}\t{name}\t{}\t{}\t{}\t{}\n", v[0], v[1], v[2], v[3]);
+            }
+        }
+    }
+    out
+}
+
 fn compare_cmd(args: &[String]) -> Result<(), String> {
     let (m, _) = opts(args)?;
     let sample = need(&m, "sample")?;
@@ -723,8 +768,8 @@ fn compare_cmd(args: &[String]) -> Result<(), String> {
     let chroms: Vec<String> = merge(genes.clone()).into_iter().map(|r| r.0).collect();
     // matching sees every record within 2 kb of the genes, inside and outside the confident regions
     let near: Vec<Region> = genes.iter().map(|(c, s, e)| (c.clone(), s - 2000, e + 2000)).collect();
-    let truth: Vec<Record> = read_vcf(need(&m, "truth")?, &chroms, true)?.into_iter().filter(|r| in_regions(r, &near)).collect();
-    let calls: Vec<Record> = read_vcf(need(&m, "calls")?, &chroms, true)?.into_iter().filter(|r| in_regions(r, &near)).collect();
+    let truth: Vec<Record> = read_vcf(need(&m, "truth")?, &chroms, true, false)?.into_iter().filter(|r| in_regions(r, &near)).collect();
+    let calls: Vec<Record> = read_vcf(need(&m, "calls")?, &chroms, true, m.contains_key("repeats"))?.into_iter().filter(|r| in_regions(r, &near)).collect();
     let mut fa = Fasta::open(need(&m, "reference")?)?;
     let mt = match_records(&truth, &calls, &mut fa)?;
     let gene_reg = intersect(&conf, &genes);
@@ -754,7 +799,16 @@ fn compare_cmd(args: &[String]) -> Result<(), String> {
             rec += &format!("{set}\t{}\t{}\t{}\t{}\t{}\n", r.text, if mm[i] { "yes" } else { "no" }, gg[i], inr(0), inr(1));
         }
     }
-    std::fs::write(outdir.join("records.tsv"), rec).map_err(|e| e.to_string())?;
+    std::fs::write(outdir.join("records.tsv"), &rec).map_err(|e| e.to_string())?;
+    if let Some(p) = m.get("repeats") {
+        let open = uncertain_repeats(p)?;
+        // the verdict of every record with one more column
+        let stated = |r: &Record, call: bool| if call && r.uncertain || !call && marked(r, &calls, &open) { "uncertain" } else { "certain" };
+        let state: Vec<&str> = truth.iter().map(|r| stated(r, false)).chain(calls.iter().map(|r| stated(r, true))).collect();
+        let more: String = rec.lines().zip(std::iter::once("stated").chain(state)).map(|(l, s)| format!("{l}\t{s}\n")).collect();
+        std::fs::write(outdir.join("records.tsv"), more).map_err(|e| e.to_string())?;
+        std::fs::write(outdir.join("certainty.tsv"), certainty(&sets[..2], &truth, &calls, &mt, &open)).map_err(|e| e.to_string())?;
+    }
     let keys = ["sample", "region", "type", "evaluatedBases", "truthTotal", "TP", "FP", "FN", "recall", "precision", "F1"];
     let mut tsv = keys.join("\t") + "\n";
     let mut results = Vec::new();
@@ -923,7 +977,7 @@ mod tests {
             t += &format!("chr1\t{}\t.\t{}\t{}\t50\t{}\t.\tGT\t{}\n", f[0], f[1], f[2], f.get(4).unwrap_or(&"PASS"), f[3]);
         }
         std::fs::write(&p, t).unwrap();
-        read_vcf(p.to_str().unwrap(), &["chr1".to_string()], true).unwrap()
+        read_vcf(p.to_str().unwrap(), &["chr1".to_string()], true, false).unwrap()
     }
 
     /// (truth matched, calls matched)
@@ -945,6 +999,25 @@ mod tests {
         assert_eq!(hp, vec![("chr1".to_string(), 39, 61), ("chr1".to_string(), 94, 110)]);
         assert_eq!(subtract(&reg, &hp), vec![("chr1".to_string(), 10, 39), ("chr1".to_string(), 61, 94)]);
         assert_eq!(homopolymer_tracts(&reg, &mut fa, 21).unwrap(), vec![("chr1".to_string(), 94, 110)]);
+    }
+
+    #[test]
+    fn marked_statements_are_counted_apart() {
+        let (dir, mut fa) = reference();
+        // a T run at 40..60: missed by the caller, who lists the run as uncertain; one SNV right, one
+        // wrong but marked, one wrong and stated as certain
+        let truth = vcf(&dir, "t.vcf", &["40 A AT 0|1", "3 G T 0|1"]);
+        let calls = dir.join("c.vcf");
+        std::fs::write(&calls, "chr1\t3\t.\tG\tT\t50\tPASS\t.\tGT\t0/1\nchr1\t120\t.\tC\tT\t50\tGQ\t.\tGT\t0/1\nchr1\t190\t.\tC\tT\t50\tPASS\t.\tGT\t0/1\nchr1\t195\t.\tC\tT\t50\tQD;GQ\t.\tGT\t0/1\n").unwrap();
+        let read = |keep| read_vcf(calls.to_str().unwrap(), &["chr1".to_string()], true, keep).unwrap();
+        assert_eq!((read(false).len(), read(true).len()), (2, 3));
+        let calls = read(true);
+        let mt = match_records(&truth, &calls, &mut fa).unwrap();
+        let list = dir.join("r.tsv");
+        std::fs::write(&list, "chrom\tstart\tend\trepeat\treference_length\tlength_1\tlength_2\treads_1\treads_2\tgq\tstatus\nchr1\t41\t60\tT\t20\t20\t20\t9\t0\t4\tuncertain\nchr1\t3\t9\tA\t7\t7\t7\t9\t0\t90\tcertain\n").unwrap();
+        let open = uncertain_repeats(list.to_str().unwrap()).unwrap();
+        let t = certainty(&[("all", vec![("chr1".to_string(), 0, 200)])], &truth, &calls, &mt, &open);
+        assert_eq!(t.lines().skip(1).collect::<Vec<_>>(), ["all\tSNV\tcertain\t1\t1\t1\t0", "all\tSNV\tuncertain\t0\t1\t0\t0", "all\tINDEL\tcertain\t0\t0\t0\t0", "all\tINDEL\tuncertain\t0\t0\t0\t1"]);
     }
 
     #[test]

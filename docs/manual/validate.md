@@ -2,7 +2,7 @@
 
     brca12-validate compare --sample S --calls CALLS.vcf.gz --truth TRUTH.vcf.gz \
         --truth-bed CONFIDENT.bed --regions assets/brca12_regions.bed \
-        --exons assets/brca12_exons.bed --reference GRCh38.fa --outdir DIR [--targets TARGETS.bed] [--hp-strata N]
+        --exons assets/brca12_exons.bed --reference GRCh38.fa --outdir DIR [--targets TARGETS.bed] [--hp-strata N] [--repeats REPEATS.tsv]
     brca12-validate collect --out TABLE.tsv [--region gene_loci] [--runtimes TIMES.tsv] SAMPLE=DIR ...
 
 `brca12-validate` is the second program of the repository, also in Rust (`src/bin/brca12-validate.rs`).
@@ -32,6 +32,11 @@ inside BRCA1/BRCA2:
   FN and 255 of 323 indel FP lie in runs of at least 10 bp. Where at least 4 short reads span such a
   run, the reads give the length of the call in 116 and the length of the HPRC truth in 25 of 141
   differing groups; the truth there is mostly one base off.
+- `--repeats REPEATS.tsv` (from `brca12-wgs call --repeats`) asks how often a statement that passes as
+  certain is wrong. Calls whose only filter is `GQ` count as called, and `DIR/certainty.tsv` splits
+  calls (right, wrong) and truth records (found, missed) into `certain` and `uncertain`: marked with
+  `GQ`, or for a missed variant in a repeat listed as uncertain or under a call with `GQ`. `records.tsv`
+  gets a column `stated` with the same words.
 - Result: `DIR/summary.tsv` and `DIR/summary.json` (TP, FP, FN, recall and precision with Wilson 95 %
   intervals, F1, per region and type) and `DIR/records.tsv` with every record, its verdict and its
   group, so each count can be traced to the variants behind it.

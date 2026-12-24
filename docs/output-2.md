@@ -2,7 +2,7 @@
 
 `brca12-wgs INPUT.bam|INPUT.cram OUTPREFIX` (or `R1.fastq.gz R2.fastq.gz OUTPREFIX`; no reference
 genome needed, GRCh38 is built in) writes, in the form of the hla-wgs output: `OUTPREFIX.html` (the
-result page), `OUTPREFIX.tsv`, `OUTPREFIX.variants.tsv`, `OUTPREFIX.exons.tsv`, `OUTPREFIX.sv.tsv` and
+result page), `OUTPREFIX.tsv`, `OUTPREFIX.variants.tsv`, `OUTPREFIX.exons.tsv`, `OUTPREFIX.sv.tsv`, `OUTPREFIX.repeats.tsv` and
 `OUTPREFIX.json`; from FASTQ also `OUTPREFIX.bam`. Research use only.
 
 ## Start without the command line
@@ -94,7 +94,7 @@ two lines). All calls are listed, also those that did not pass the filters (colu
 | `gene` | BRCA1 or BRCA2 |
 | `chrom`, `pos`, `ref`, `alt` | the allele as in a VCF (GRCh38, 1-based, left-aligned, full REF and ALT sequences) |
 | `genotype`, `zygosity` | `0/1` heterozygous, `1/1` homozygous, `1/2` two different alleles |
-| `filter` | `PASS`, or `QD` (QUAL / alt reads < 2), `FS` (strand bias, Fisher > 60 SNV / > 200 indel), `SB` (heterozygous SNV whose alt reads lie on one strand, SOR > 3, and make up less than 30 % of the reads; off with `BRCA12_SNV_SB=0`) |
+| `filter` | `PASS`, or `QD` (QUAL / alt reads < 2), `FS` (strand bias, Fisher > 60 SNV / > 200 indel), `SB` (heterozygous SNV whose alt reads lie on one strand, SOR > 3, and make up less than 30 % of the reads; off with `BRCA12_SNV_SB=0`), `GQ` (genotype uncertain: low GQ, or in a repeat the reads do not decide; off with `BRCA12_LOW_GQ=0`). A pathogenic variant with a filter counts as a finding that needs confirmation |
 | `qual`, `gq` | variant quality (phred probability that there is no variant) and genotype quality |
 | `depth`, `ref_reads`, `alt_reads`, `allele_fraction` | reads over the site and the reads assigned to REF and ALT |
 | `hgvs_c` | HGVS c. on the MANE Select transcript (NM_007294.4, NM_000059.4), 3'-shifted |
@@ -112,6 +112,23 @@ for 99.96 %, most severe consequence for 99.70 %. The differences: a few very la
 deletions across the transcript ends; VEP's `p.LeuLeu1521=` form; and deletions that reach the
 coding exon only after the 3' shift (for example c.518del), where VEP gives no p. but this program
 does, because the protein change is the same.
+
+## OUTPREFIX.repeats.tsv
+
+One line per repeat in the gene regions +/- 200 bp in which short reads may not show the length:
+homopolymer runs of 10 to 60 bases, the TA repeat region of BRCA1, and other tandem repeats of 36
+bases and more. The uncertain ones stand also in the JSON (`repeats.uncertain`, with `checked` and
+`certain` as counts) and on the Details tab of the page. A repeat is listed whether a variant or the
+reference is stated there.
+
+| column | meaning |
+|---|---|
+| `chrom`, `start`, `end` | place of the repeat (GRCh38, 1-based) |
+| `repeat`, `reference_length` | base or unit of the repeat, length in the reference |
+| `length_1`, `length_2` | lengths of the two alleles, `-` if not measured |
+| `reads_1`, `reads_2`, `gq` | reads for each length and genotype quality (99 at most) |
+| `status`, `reason` | `certain`, or `uncertain` with the reason |
+| `second_1`, `second_2` | the next best pair of lengths |
 
 ## OUTPREFIX.sv.tsv
 

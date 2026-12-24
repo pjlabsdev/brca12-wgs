@@ -30,6 +30,7 @@ pub struct Genotype {
     pub alleles: [Vec<u8>; 2],
     pub qual: f64,
     pub gq: f64,
+    pub second: Option<[usize; 2]>, // lengths of the second best pair
     pub support: [u32; 2],
     pub reads: u32,
 }
@@ -185,6 +186,7 @@ pub fn genotype(rg: &Region, rs: &[&Read], rf: &[u8], off: u64, hmm: Hmm) -> Opt
         alleles: [seqs[a].clone(), seqs[b].clone()],
         qual: 10.0 * (top - reference),
         gq: (10.0 * (top - all[1].0)).min(99.0),
+        second: Some([seqs[all[1].1].len(), seqs[all[1].2].len()]),
         support,
         reads: frag.len() as u32,
     })
