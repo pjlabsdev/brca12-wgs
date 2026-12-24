@@ -1,0 +1,41 @@
+truth	sample	library	state	type	TP	FN	FP
+GIAB v4.2.1	HG002	PCR-free	main	SNV	95	0	0
+GIAB v4.2.1	HG002	PCR-free	main	INDEL	20	0	0
+GIAB v4.2.1	HG002	PCR-free	new	SNV	95	0	0
+GIAB v4.2.1	HG002	PCR-free	new	INDEL	20	0	0
+GIAB v4.2.1	HG002	PCR-plus	main	SNV	95	0	0
+GIAB v4.2.1	HG002	PCR-plus	main	INDEL	17	3	5
+GIAB v4.2.1	HG002	PCR-plus	new	SNV	95	0	0
+GIAB v4.2.1	HG002	PCR-plus	new	INDEL	19	1	1
+GIAB v4.2.1	HG003	PCR-free	main	SNV	263	0	1
+GIAB v4.2.1	HG003	PCR-free	main	INDEL	46	1	1
+GIAB v4.2.1	HG003	PCR-free	new	SNV	263	0	1
+GIAB v4.2.1	HG003	PCR-free	new	INDEL	46	1	1
+GIAB v4.2.1	HG003	PCR-plus	main	SNV	263	0	1
+GIAB v4.2.1	HG003	PCR-plus	main	INDEL	45	2	2
+GIAB v4.2.1	HG003	PCR-plus	new	SNV	263	0	1
+GIAB v4.2.1	HG003	PCR-plus	new	INDEL	46	1	1
+GIAB v4.2.1	HG004	PCR-free	main	SNV	86	0	2
+GIAB v4.2.1	HG004	PCR-free	main	INDEL	21	0	2
+GIAB v4.2.1	HG004	PCR-free	new	SNV	86	0	0
+GIAB v4.2.1	HG004	PCR-free	new	INDEL	21	0	1
+GIAB v4.2.1	HG004	PCR-plus	main	SNV	86	0	2
+GIAB v4.2.1	HG004	PCR-plus	main	INDEL	18	3	6
+GIAB v4.2.1	HG004	PCR-plus	new	SNV	86	0	0
+GIAB v4.2.1	HG004	PCR-plus	new	INDEL	21	0	2
+assembly	HG002	PCR-free	main	SNV	101	1	1
+assembly	HG002	PCR-free	main	INDEL	41	6	3
+assembly	HG002	PCR-free	new	SNV	101	1	1
+assembly	HG002	PCR-free	new	INDEL	45	2	1
+assembly	HG002	PCR-plus	main	SNV	102	0	0
+assembly	HG002	PCR-plus	main	INDEL	34	13	11
+assembly	HG002	PCR-plus	new	SNV	102	0	0
+assembly	HG002	PCR-plus	new	INDEL	36	11	8
+assembly	HG005	PCR-free	main	SNV	300	4	2
+assembly	HG005	PCR-free	main	INDEL	105	9	3
+assembly	HG005	PCR-free	new	SNV	302	2	2
+assembly	HG005	PCR-free	new	INDEL	107	7	5
+assembly	HG005	PCR-plus	main	SNV	299	5	4
+assembly	HG005	PCR-plus	main	INDEL	95	19	6
+assembly	HG005	PCR-plus	new	SNV	302	2	3
+assembly	HG005	PCR-plus	new	INDEL	104	10	8

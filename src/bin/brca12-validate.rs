@@ -416,6 +416,104 @@ fn subset_keys(recs: &[&Record], refseq: &[u8], ws: i64) -> HashMap<(Vec<u8>, Ve
         .collect()
 }
 
+/// The alleles of `recs` (index into the record's haplotypes: 0 or 1) that give the sequence `target`
+/// on one chromosome, every way of doing so (at most 1000). A homozygous record is always on it.
+fn ways_to(recs: &[&Record], refseq: &[u8], ws: i64, target: &[u8]) -> Vec<Vec<Option<usize>>> {
+    struct Walk<'a> {
+        recs: &'a [&'a Record],
+        order: Vec<usize>,
+        refseq: &'a [u8],
+        ws: i64,
+        target: &'a [u8],
+        out: Vec<Vec<Option<usize>>>,
+    }
+    impl Walk<'_> {
+        /// `cur`: next reference base, `at`: next base of the target, `ins`: place of the last insertion
+        fn step(&mut self, k: usize, cur: i64, at: usize, ins: i64, pick: &mut Vec<Option<usize>>) {
+            if self.out.len() >= 1000 {
+                return;
+            }
+            if k == self.order.len() {
+                if self.target[at..] == self.refseq[(cur - self.ws) as usize..] {
+                    self.out.push(pick.clone());
+                }
+                return;
+            }
+            let i = self.order[k];
+            let r = self.recs[i];
+            for h in 0..2 {
+                if h == 1 && r.haps[0] == r.haps[1] {
+                    break;
+                }
+                let Some(a) = r.haps[h].map(|x| &r.alleles[x]) else {
+                    self.step(k + 1, cur, at, ins, pick);
+                    continue;
+                };
+                if a.start < cur || (a.start == a.end && a.start == ins) {
+                    continue;
+                }
+                let before = &self.refseq[(cur - self.ws) as usize..(a.start - self.ws) as usize];
+                let rest = &self.target[at..];
+                if !rest.starts_with(before) || !rest[before.len()..].starts_with(&a.seq) {
+                    continue;
+                }
+                pick[i] = Some(h);
+                self.step(k + 1, a.end, at + before.len() + a.seq.len(), if a.start == a.end { a.start } else { ins }, pick);
+                pick[i] = None;
+            }
+        }
+    }
+    let mut order: Vec<usize> = (0..recs.len()).collect();
+    order.sort_by_key(|&i| recs[i].alleles.iter().map(|a| (a.start, a.end)).min());
+    let mut w = Walk { recs, order, refseq, ws, target, out: vec![] };
+    w.step(0, ws, 0, i64::MIN, &mut vec![None; recs.len()]);
+    w.out
+}
+
+/// Groups too large for every subset: the truth is phased, so its two chromosomes are known. When
+/// the calls give both sequences, everything matches; when they give one of them, its heterozygous
+/// records do.
+fn match_chromosomes(tr: &[&Record], cr: &[&Record], refseq: &[u8], ws: i64) -> (Vec<bool>, Vec<bool>) {
+    let (mut tm, mut cm) = (vec![false; tr.len()], vec![false; cr.len()]);
+    let seqs: Vec<Option<Vec<u8>>> = (0..2)
+        .map(|h| {
+            // one chromosome of the truth, written as homozygous records
+            let one: Vec<Record> = tr.iter().filter(|r| r.haps[h].is_some()).map(|r| Record { haps: [r.haps[h]; 2], ..(*r).clone() }).collect();
+            haplotype_pairs(&one.iter().collect::<Vec<_>>(), refseq, ws).pop().map(|x| x.0)
+        })
+        .collect();
+    let [Some(s0), Some(s1)] = &seqs[..] else { return (tm, cm) };
+    for pick in ways_to(cr, refseq, ws, s0) {
+        let rest: Vec<Record> = cr
+            .iter()
+            .zip(&pick)
+            .map(|(r, p)| {
+                let other = if r.haps[0] == r.haps[1] { r.haps[0] } else { r.haps[if *p == Some(0) || (p.is_none() && r.haps[0].is_none()) { 1 } else { 0 }] };
+                Record { haps: [other; 2], ..(*r).clone() }
+            })
+            .collect();
+        let rest: Vec<&Record> = rest.iter().filter(|r| r.haps[0].is_some()).collect();
+        if haplotype_pairs(&rest, refseq, ws).pop().is_some_and(|x| x.0 == *s1) {
+            return (vec![true; tr.len()], vec![true; cr.len()]);
+        }
+    }
+    for (h, s) in [(0, s0), (1, s1)] {
+        if *s == refseq {
+            continue;
+        }
+        let free = |r: &Record, used: bool| r.haps[0] != r.haps[1] && !used;
+        if let Some(pick) = ways_to(cr, refseq, ws, s).into_iter().find(|p| cr.iter().zip(p).zip(&cm).all(|((r, p), &used)| p.is_none() || r.haps[0] == r.haps[1] || free(r, used))) {
+            for (i, r) in tr.iter().enumerate() {
+                tm[i] |= r.haps[h].is_some() && r.haps[0] != r.haps[1];
+            }
+            for (i, r) in cr.iter().enumerate() {
+                cm[i] |= pick[i].is_some() && r.haps[0] != r.haps[1];
+            }
+        }
+    }
+    (tm, cm)
+}
+
 fn exact_key(r: &Record) -> (i64, i64, Vec<u8>, Vec<u8>) {
     let s = |h: usize| r.haps[h].map(|a| {
         let x = &r.alleles[a];
@@ -502,6 +600,17 @@ fn match_records(truth: &[Record], calls: &[Record], fa: &mut Fasta) -> Result<M
                         tm[ti[p]] = true;
                         cm[k] = true;
                     }
+                }
+                let ws = group.iter().map(|g| g.1).min().unwrap() - 1;
+                let refseq = fa.fetch(&all[i].0, ws, end + 1)?;
+                let tr: Vec<&Record> = ti.iter().map(|&k| &truth[k]).collect();
+                let cr: Vec<&Record> = ci.iter().map(|&k| &calls[k]).collect();
+                let (a, b) = match_chromosomes(&tr, &cr, &refseq, ws);
+                for (k, m) in ti.iter().zip(a) {
+                    tm[*k] |= m;
+                }
+                for (k, m) in ci.iter().zip(b) {
+                    cm[*k] |= m;
                 }
             }
         }
@@ -836,6 +945,25 @@ mod tests {
         assert_eq!(hp, vec![("chr1".to_string(), 39, 61), ("chr1".to_string(), 94, 110)]);
         assert_eq!(subtract(&reg, &hp), vec![("chr1".to_string(), 10, 39), ("chr1".to_string(), 61, 94)]);
         assert_eq!(homopolymer_tracts(&reg, &mut fa, 21).unwrap(), vec![("chr1".to_string(), 94, 110)]);
+    }
+
+    #[test]
+    fn large_groups_are_compared_by_chromosome() {
+        // 11 heterozygous substitutions on one chromosome, the last two called as one record
+        let truth: Vec<String> = (0..11).map(|i| format!("{} {} T 0|1", 2 + i, ["C", "G", "G", "A"][i % 4])).collect();
+        let mut calls: Vec<String> = truth[..9].iter().map(|x| x.replace('|', "/")).collect();
+        calls.push("11 GG TT 0/1".into());
+        let (t, c): (Vec<&str>, Vec<&str>) = (truth.iter().map(|x| &x[..]).collect(), calls.iter().map(|x| &x[..]).collect());
+        let (a, b) = run(&t, &c);
+        assert!(a.iter().all(|x| *x) && b.iter().all(|x| *x), "{a:?} {b:?}");
+        // a second chromosome that is not called does not cost the first one
+        let mut two = truth.clone();
+        two.push("14 C A 1|0".into());
+        let (a, b) = run(&two.iter().map(|x| &x[..]).collect::<Vec<_>>(), &c);
+        assert_eq!((a.iter().filter(|x| **x).count(), b.iter().all(|x| *x)), (11, true));
+        // a missing record breaks it, the others still match one by one
+        let (a, b) = run(&t, &c[..9]);
+        assert_eq!((a.iter().filter(|x| **x).count(), b.iter().filter(|x| **x).count()), (9, 9));
     }
 
     #[test]

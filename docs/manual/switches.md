@@ -26,6 +26,8 @@ again. After the change is confirmed on unseen data, the switch is removed in th
 | `BRCA12_PARTIAL_KEEP` | 0.45 | a partly aligned mate in a proper pair covering this share keeps its partner's MAPQ |
 | `BRCA12_DIAG` | on | `0`: no single-diagonal alignment in tandem repeats |
 | `BRCA12_SNV_SB` | on | `0`: no filter `SB` (heterozygous SNV with SOR > 3 and alt reads below 30 %) |
+| `BRCA12_TRACT` | on | `0`: indels in homopolymer runs of 10 bases and more come from the pair-HMM only, not from the run lengths the reads show |
+| `BRCA12_PANEL` | on | `0`: the TA repeat region in BRCA1 (chr17:43100501-43100710) is called by the pair-HMM only, without the known sequences of the region |
 | `BRCA12_MISMAP` | 5.0 | log10 a read can argue for one allele over another; `0` turns the cap off |
 | `BRCA12_STUTTER_CAP` | 2.0 | log10 a read can argue against an indel allele in a repeat tract of 10 bp or more |
 | `BRCA12_SV_FLANK` | 250000 | bp around each gene in which deletions and inversions are searched from read pairs and split reads (also aligned from FASTQ); `0`: only the gene region (gene +/- 2 kb from FASTQ) |
@@ -37,5 +39,6 @@ again. After the change is confirmed on unseen data, the switch is removed in th
 | Variable | Effect |
 |---|---|
 | `BRCA12_DEBUG_POS`, `BRCA12_DEBUG_ALL` | caller details for one position on stderr (with read names) |
+| `BRCA12_PANEL_FILE` | other list of known sequences for the repeat region (sequence, tab, count per line), for leave-one-out measurements |
 | `BRCA12_TEST_IO_FAULT` | test hook: one injected I/O error after N records |
 | `BRCA12_WGS_COMMIT` | set at build time by the release workflow: the commit shown in the run log |

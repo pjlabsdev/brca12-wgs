@@ -436,6 +436,185 @@ fn pair_hmm(read: &[u8], qual: &[u8], hap: &[u8]) -> f64 {
     sum.log10() - 1020.0 * 2f64.log10()
 }
 
+/// pair_hmm of one read against all haplotypes of a cluster. The haplotypes share the reference
+/// flanks, so the columns of their common start are computed once (forward), the columns of their
+/// common end once (backward: the weight of every state for the rest of the haplotype), and only the
+/// part between them per haplotype, four at a time. The sum over all alignments is the same as in
+/// `pair_hmm` (test `shared_columns_give_the_same_likelihood`), up to rounding in the last digits.
+pub(crate) fn pair_hmm_all(read: &[u8], qual: &[u8], haps: &[&[u8]]) -> Vec<f64> {
+    if read.is_empty() || haps.len() < 2 || haps.iter().any(|h| h.is_empty()) {
+        return haps.iter().map(|h| pair_hmm(read, qual, h)).collect();
+    }
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the processor has AVX2 (checked)
+        return unsafe { pair_hmm_shared_avx2(read, qual, haps) };
+    }
+    pair_hmm_shared(read, qual, haps)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn pair_hmm_shared_avx2(read: &[u8], qual: &[u8], haps: &[&[u8]]) -> Vec<f64> {
+    pair_hmm_shared(read, qual, haps)
+}
+
+/// one column of the pair-HMM (all read positions) for L haplotypes with the bases `hb`
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn hmm_column<const L: usize>(
+    rd: &[u8], pe: &[f64], pn: &[f64], delta: &[f64], mm: &[f64], init: f64, hb: [u8; L],
+    pm: &[[f64; L]], pi: &[[f64; L]], pd: &[[f64; L]], cm: &mut [[f64; L]], ci: &mut [[f64; L]], cd: &mut [[f64; L]],
+) {
+    let n = rd.len();
+    let (pe, pn, delta, mm) = (&pe[..n], &pn[..n], &delta[..n], &mm[..n]);
+    let (pm, pi, pd) = (&pm[..n + 1], &pi[..n + 1], &pd[..n + 1]);
+    let (cm, ci, cd) = (&mut cm[..n + 1], &mut ci[..n + 1], &mut cd[..n + 1]);
+    const EPS: f64 = 0.1; // gap continuation Q10
+    const GM: f64 = 1.0 - EPS;
+    cm[0] = [0.0; L];
+    ci[0] = [0.0; L];
+    cd[0] = [init; L];
+    for i in 0..n {
+        let rb = rd[i];
+        let prior: [f64; L] = std::array::from_fn(|k| if rb == hb[k] || rb == b'N' || hb[k] == b'N' { pe[i] } else { pn[i] });
+        cm[i + 1] = std::array::from_fn(|k| prior[k] * (pm[i][k] * mm[i] + (pi[i][k] + pd[i][k]) * GM));
+        cd[i + 1] = std::array::from_fn(|k| pm[i + 1][k] * delta[i] + pd[i + 1][k] * EPS);
+    }
+    let mut last = [0f64; L];
+    for i in 0..n {
+        last = std::array::from_fn(|k| cm[i][k] * delta[i] + last[k] * EPS);
+        ci[i + 1] = last;
+    }
+}
+
+#[inline(always)]
+fn pair_hmm_shared(read: &[u8], qual: &[u8], haps: &[&[u8]]) -> Vec<f64> {
+    let up = |b: u8| b.to_ascii_uppercase();
+    let n = read.len();
+    let rd: Vec<u8> = read.iter().map(|&b| up(b)).collect();
+    let delta: Vec<f64> = gap_open_quals(read).iter().map(|g| 10f64.powf(-g / 10.0)).collect();
+    let mm: Vec<f64> = (0..n).map(|i| 1.0 - 2.0 * delta[i.saturating_sub(1)]).collect();
+    let e: Vec<f64> = (0..n).map(|i| 10f64.powf(-(qual.get(i).copied().unwrap_or(30) as f64) / 10.0).min(0.75)).collect();
+    let pe: Vec<f64> = e.iter().map(|e| 1.0 - e).collect();
+    let pn: Vec<f64> = e.iter().map(|e| e / 3.0).collect();
+    // room above for the sum over all starts: a read of a few bases fits hundreds of places fully
+    let init = 2f64.powi(1000);
+    let shortest = haps.iter().map(|h| h.len()).min().unwrap();
+    let h0 = haps[0];
+    let pre = (0..shortest).take_while(|&j| haps.iter().all(|h| up(h[j]) == up(h0[j]))).count();
+    let suf = (0..shortest - pre).take_while(|&j| haps.iter().all(|h| up(h[h.len() - 1 - j]) == up(h0[h0.len() - 1 - j]))).count();
+    // common start
+    let z1 = || vec![[0f64; 1]; n + 1];
+    let (mut pm, mut pi, mut pd, mut cm, mut ci, mut cd) = (z1(), z1(), z1(), z1(), z1(), z1());
+    let mut ended = 0.0; // alignments that end inside the common start
+    for &hb in &h0[..pre] {
+        hmm_column::<1>(&rd, &pe, &pn, &delta, &mm, init, [up(hb)], &pm, &pi, &pd, &mut cm, &mut ci, &mut cd);
+        ended += cm[n][0] + ci[n][0];
+        std::mem::swap(&mut pm, &mut cm);
+        std::mem::swap(&mut pi, &mut ci);
+        std::mem::swap(&mut pd, &mut cd);
+    }
+    // common end, backward: wm/wi/wd = what a state of the column before contributes to the sum
+    let (mut wm, mut wi, mut wd) = (vec![0f64; n + 1], vec![0f64; n + 1], vec![0f64; n + 1]);
+    let (mut am, mut ai) = (vec![0f64; n + 2], vec![0f64; n + 2]);
+    let mut later = 0.0; // alignments that start behind the current column
+    let tail = &h0[h0.len() - suf..];
+    for (back, &hb) in tail.iter().rev().enumerate() {
+        let hb = up(hb);
+        // a start in the column to the right (not the one just before the haplotype's own part)
+        if back > 0 {
+            later += init * wd[0];
+        }
+        wm[n] += 1.0;
+        wi[n] += 1.0;
+        ai[n + 1] = 0.0;
+        for i in (0..=n).rev() {
+            let d = if i < n { delta[i] } else { 0.0 };
+            ai[i] = wi[i] + ai[i + 1] * 0.1;
+            am[i] = wm[i] + ai[i + 1] * d;
+        }
+        for i in 0..=n {
+            let (mut m, mut g) = (0.0, 0.0);
+            if i < n {
+                let prior = if rd[i] == hb || rd[i] == b'N' || hb == b'N' { pe[i] } else { pn[i] };
+                m = prior * mm[i] * am[i + 1];
+                g = prior * 0.9 * am[i + 1];
+            }
+            // row 0 is no deletion state: starts are counted separately
+            let (dd, de) = if i > 0 { (delta[i - 1] * wd[i], 0.1 * wd[i]) } else { (0.0, 0.0) };
+            wm[i] = m + dd;
+            wi[i] = g;
+            wd[i] = g + de;
+        }
+    }
+    let mut out = Vec::with_capacity(haps.len());
+    for ch in haps.chunks(4) {
+        let mid: [&[u8]; 4] = std::array::from_fn(|k| {
+            let h = ch[k.min(ch.len() - 1)];
+            &h[pre..h.len() - suf]
+        });
+        let widen = |v: &Vec<[f64; 1]>| -> Vec<[f64; 4]> { v.iter().map(|x| [x[0]; 4]).collect() };
+        let (mut pm, mut pi, mut pd) = (widen(&pm), widen(&pi), widen(&pd));
+        let z4 = || vec![[0f64; 4]; n + 1];
+        let (mut cm, mut ci, mut cd) = (z4(), z4(), z4());
+        let mut sum = [0f64; 4];
+        let mut acc = [ended; 4];
+        let longest = mid.iter().map(|h| h.len()).max().unwrap();
+        for j in 0..=longest {
+            for k in 0..4 {
+                if mid[k].len() == j {
+                    let rest: f64 = (0..=n).map(|i| pm[i][k] * wm[i] + pi[i][k] * wi[i] + pd[i][k] * wd[i]).sum();
+                    sum[k] = acc[k] + rest + later;
+                }
+            }
+            if j == longest {
+                break;
+            }
+            let hb: [u8; 4] = std::array::from_fn(|k| mid[k].get(j).map_or(0, |&b| up(b)));
+            hmm_column::<4>(&rd, &pe, &pn, &delta, &mm, init, hb, &pm, &pi, &pd, &mut cm, &mut ci, &mut cd);
+            for k in 0..4 {
+                acc[k] += cm[n][k] + ci[n][k];
+            }
+            std::mem::swap(&mut pm, &mut cm);
+            std::mem::swap(&mut pi, &mut ci);
+            std::mem::swap(&mut pd, &mut cd);
+        }
+        for (k, h) in ch.iter().enumerate() {
+            out.push(sum[k].log10() - (h.len() as f64).log10() - 1000.0 * 2f64.log10());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod shared_columns_tests {
+    use super::*;
+
+    #[test]
+    fn shared_columns_give_the_same_likelihood() {
+        let flank = b"GATTACAGGCATGAGCCACCGCGCCCGGCCTTTTTTTTTTTTGAGACGGAGTCTCGCTCTGTC";
+        let end = b"CAAGCTCCGCCTCCCGGGTTCACGCCATTCTCCTGCCTCAGCCTCC";
+        let hap = |m: &[u8]| [&flank[..], m, &end[..]].concat();
+        let haps: Vec<Vec<u8>> = [&b""[..], b"A", b"ACGT", b"ACTT", b"TTTTTT", b"N"].iter().map(|m| hap(m)).collect();
+        let hs: Vec<&[u8]> = haps.iter().map(|h| h.as_slice()).collect();
+        // a few bases that fit nearly everywhere: the sum over the starts must not overflow
+        let long: Vec<Vec<u8>> = [300usize, 302].iter().map(|&k| vec![b'T'; k]).collect();
+        let ls: Vec<&[u8]> = long.iter().map(|h| h.as_slice()).collect();
+        for (h, l) in ls.iter().zip(pair_hmm_all(b"TT", &[37, 37], &ls)) {
+            assert!(l.is_finite() && (l - pair_hmm(b"TT", &[37, 37], h)).abs() < 1e-9, "{l}");
+        }
+        let reads: [&[u8]; 4] = [&haps[2][20..90], &haps[4][40..100], b"CCCGGGTTCACG", b"GATTACAGGCTTGAGCCACC"];
+        for r in reads {
+            let q: Vec<u8> = (0..r.len()).map(|i| [30, 37, 6, 0, 25][i % 5]).collect();
+            for (h, l) in hs.iter().zip(pair_hmm_all(r, &q, &hs)) {
+                let want = pair_hmm(r, &q, h);
+                assert!((l - want).abs() < 1e-9, "{l} {want}");
+            }
+        }
+    }
+}
+
 fn log10_sum2(a: f64, b: f64) -> f64 {
     let m = a.max(b);
     m + (10f64.powf(a - m) + 10f64.powf(b - m)).log10()
@@ -538,6 +717,8 @@ fn strand_error(sor: f64, ref_reads: u32, alt_reads: u32) -> bool {
 }
 
 static SNV_SB: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_SNV_SB").as_deref() != Ok("0"));
+static TRACT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_TRACT").as_deref() != Ok("0"));
+static PANEL: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_PANEL").as_deref() != Ok("0"));
 static MISMAP: std::sync::LazyLock<f64> = std::sync::LazyLock::new(|| std::env::var("BRCA12_MISMAP").ok().and_then(|v| v.parse().ok()).unwrap_or(5.0));
 
 pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u64, p: &Params) -> io::Result<Vec<Call>> {
@@ -704,7 +885,8 @@ pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u6
                 q
             })
             .collect();
-        let lik: Vec<Vec<f64>> = rds.iter().zip(&quals).map(|(r, q)| seqs.iter().map(|h| pair_hmm(&r.seq, q, h)).collect()).collect();
+        let hs: Vec<&[u8]> = seqs.iter().map(|h| h.as_slice()).collect();
+        let lik: Vec<Vec<f64>> = rds.iter().zip(&quals).map(|(r, q)| pair_hmm_all(&r.seq, q, &hs)).collect();
         // one-strand alleles: an allele that only reads of one strand support while the other strand
         // covers the site with reads against it is a sequencing artifact (e.g. phasing errors after a
         // long homopolymer); haplotypes containing it are not considered
@@ -993,8 +1175,171 @@ pub fn call_region(path: &str, reference: &str, chrom: &str, start: u64, end: u6
         calls
     }).collect();
     let mut calls: Vec<Call> = per_cluster.into_iter().flatten().collect();
+    if *PANEL {
+        calls = panel_calls(chrom, &rs, &rf, off, start, end, calls);
+    }
+    if *TRACT {
+        calls = tract_calls(chrom, &rs, &rf, off, start, end, calls);
+    }
     calls.sort_by(|a, b| a.allele.pos.cmp(&b.allele.pos));
     Ok(calls)
+}
+
+/// Calls inside the repeat regions of `panel.rs` are replaced by the genotype from known haplotypes.
+fn panel_calls(chrom: &str, rs: &[Read], rf: &[u8], off: u64, start: u64, end: u64, mut calls: Vec<Call>) -> Vec<Call> {
+    for rg in crate::panel::REGIONS.iter().filter(|r| r.chrom == chrom && r.start >= start && r.end <= end) {
+        let over: Vec<&Read> = rs.iter().collect();
+        let Some(g) = crate::panel::genotype(rg, &over, rf, off, pair_hmm_all) else { continue };
+        const PAD: u64 = 20;
+        let (ws, we) = (rg.start - PAD, rg.end + PAD);
+        let part = |a: u64, b: u64| -> Vec<u8> { rf[(a - off) as usize..(b - off) as usize].iter().map(|x| x.to_ascii_uppercase()).collect() };
+        let events = |s: &[u8]| -> Vec<Allele> {
+            let h = [part(ws, rg.start), s.to_vec(), part(rg.end, we)].concat();
+            assemble::events(&part(ws, we), &h).into_iter().map(|(o, r, a)| Allele { pos: ws + o as u64, r#ref: r, alt: a }).collect()
+        };
+        let e = [events(&g.alleles[0]), events(&g.alleles[1])];
+        calls.retain(|c| c.allele.pos + (c.allele.r#ref.len() as u64) <= rg.start || c.allele.pos >= rg.end);
+        let mut all: Vec<Allele> = e.concat();
+        all.sort();
+        all.dedup();
+        for x in all {
+            let on = [e[0].contains(&x), e[1].contains(&x)];
+            let (gt, ad) = match on {
+                [true, true] => ((1, 1), (0, g.reads)),
+                [true, false] => ((0, 1), (g.support[1], g.support[0])),
+                _ => ((0, 1), (g.support[0], g.support[1])),
+            };
+            calls.push(Call { chrom: chrom.to_string(), allele: x, alt2: None, filter: "PASS".into(), fs: 0.0, sor: 0.0, qual: g.qual.clamp(0.0, 10000.0), gt, gq: g.gq.round() as u32, ad, dp: g.reads, pl: [0, 0, 0] });
+        }
+        calls.sort_by(|x, y| x.allele.pos.cmp(&y.allele.pos));
+    }
+    calls
+}
+
+/// Calls inside homopolymer runs are replaced by the genotype of the run lengths the reads show
+/// (`tract.rs`); where no read shows the length, the calls of the pair-HMM stay.
+fn tract_calls(chrom: &str, rs: &[Read], rf: &[u8], off: u64, start: u64, end: u64, mut calls: Vec<Call>) -> Vec<Call> {
+    let read_len = rs.iter().map(|r| r.seq.len()).max().unwrap_or(0);
+    let seen: Vec<(crate::tract::Tract, _)> = crate::tract::tracts(rf, off, start, end)
+        .into_par_iter()
+        .map(|t| {
+            let over: Vec<&Read> = rs.iter().filter(|r| r.start < t.end + 60 && r.end + 60 > t.start).collect();
+            let seen = crate::tract::observe(&over, &t, rf, off);
+            (t, seen)
+        })
+        .collect();
+    let slip = crate::tract::slippage(seen.iter().map(|x| &x.1));
+    let debug = std::env::var("BRCA12_DEBUG_POS").ok().and_then(|p| p.parse::<u64>().ok());
+    let found: Vec<(crate::tract::Tract, crate::tract::Genotype)> = seen
+        .into_iter()
+        .filter_map(|(t, seen)| {
+            if debug.is_some_and(|p| p + 20 > t.start && p < t.end + 20) {
+                eprintln!("run {}-{} {} slippage {slip:.2}: {seen:?}", t.start, t.end, t.base as char);
+            }
+            let g = crate::tract::genotype(&seen, (t.end - t.start) as usize, read_len, slip)?;
+            Some((t, g))
+        })
+        .collect();
+    for (t, g) in &found {
+        // behind a long run the reads drift and show its base in place of the next one: there such a
+        // substitution is a run that is too long, not a variant
+        const LONG: u64 = 14;
+        let joins = |c: &Call| {
+            c.allele.r#ref.len() == 1 && c.allele.alt == [t.base] && c.alt2.is_none() && (c.allele.pos + 1 == t.start || c.allele.pos == t.end)
+        };
+        // another base in the run, or the base next to it turned into the base of the run: the length
+        // the reads show then changes for another reason, and the run is left to the pair-HMM
+        let splits = |c: &Call| {
+            let (r, a, p) = (&c.allele.r#ref, &c.allele.alt, c.allele.pos);
+            if c.filter != "PASS" {
+                return false;
+            }
+            if r.len() == 1 && a.len() == 1 {
+                return (t.start..t.end).contains(&p) || (t.end - t.start < LONG && joins(c));
+            }
+            let other = |x: &[u8]| x[1..].iter().any(|b| *b != t.base);
+            t.end - t.start < 20 && p < t.end && p + (r.len() as u64) >= t.start && (other(r) || other(a) || c.alt2.as_ref().is_some_and(|x| other(x)))
+        };
+        if calls.iter().any(splits) {
+            continue;
+        }
+        // a base put into a long run (T>TC) leaves a shorter run behind it: the allele that carries it
+        // is compared with that length
+        let put_in = |x: &Allele| {
+            x.r#ref.len() == 1 && x.alt.len() == 2 && x.r#ref == [t.base] && x.alt[1] != t.base && x.pos >= t.start && x.pos + 1 < t.end
+        };
+        let near = |c: &Call| c.filter == "PASS" && c.allele.pos + 1 >= t.start && c.allele.pos < t.end;
+        let inserted = calls.iter().filter(|c| near(c)).flat_map(|c| [Some(&c.allele.alt), c.alt2.as_ref()].into_iter().flatten().map(move |alt| (c, alt))).find_map(|(c, alt)| {
+            let x = trimmed(&Allele { pos: c.allele.pos, r#ref: c.allele.r#ref.clone(), alt: alt.clone() });
+            put_in(&x).then(|| Call { allele: x, alt2: None, ..c.clone() })
+        });
+        if let Some(mut c) = inserted {
+            let n = (t.end - t.start) as usize;
+            let behind = (t.end - c.allele.pos - 1) as usize;
+            let carries = |l: usize| l.abs_diff(behind) < l.abs_diff(n);
+            if behind * 2 > n && (carries(g.len[0]) || carries(g.len[1])) {
+                calls.retain(|c| !near(c));
+                c.gt = if carries(g.len[0]) && carries(g.len[1]) { (1, 1) } else { (0, 1) };
+                calls.push(c);
+                // what is left of the lengths once the inserted base is explained
+                let mut rest = [0, 1].map(|k| (g.len[k] + if carries(g.len[k]) { n - behind } else { 0 }, g.support[k]));
+                rest.sort();
+                let rest = crate::tract::Genotype { len: rest.map(|x| x.0), support: rest.map(|x| x.1), ..g.clone() };
+                calls.extend(tract_records(chrom, t, &rest, rf, off));
+                continue;
+            }
+        }
+        // what a call changes, without its anchor base
+        calls.retain(|c| {
+            let (r, a) = (&c.allele.r#ref, &c.allele.alt);
+            let indel = r.len() != a.len() || c.alt2.is_some();
+            let k = indel as usize;
+            let (s, e) = (c.allele.pos + k as u64, c.allele.pos + r.len() as u64);
+            let only_run = |x: &[u8]| x[k..].iter().all(|b| *b == t.base);
+            let inside = s >= t.start && e <= t.end && indel && only_run(r) && only_run(a) && c.alt2.as_ref().is_none_or(|x| only_run(x));
+            !inside && !(t.end - t.start >= LONG && joins(c))
+        });
+        calls.extend(tract_records(chrom, t, g, rf, off));
+    }
+    calls.sort_by(|x, y| x.allele.pos.cmp(&y.allele.pos));
+    calls
+}
+
+/// an allele without the bases REF and ALT share at the end and at the start (one anchor base stays)
+fn trimmed(a: &Allele) -> Allele {
+    let mut x = a.clone();
+    while x.r#ref.len() > 1 && x.alt.len() > 1 && x.r#ref.last() == x.alt.last() {
+        x.r#ref.pop();
+        x.alt.pop();
+    }
+    while x.r#ref.len() > 1 && x.alt.len() > 1 && x.r#ref[0] == x.alt[0] {
+        x.r#ref.remove(0);
+        x.alt.remove(0);
+        x.pos += 1;
+    }
+    x
+}
+
+/// VCF record of the genotype of a run (none when both lengths are those of the reference)
+fn tract_records(chrom: &str, t: &crate::tract::Tract, g: &crate::tract::Genotype, rf: &[u8], off: u64) -> Option<Call> {
+    let (n, [a, b]) = ((t.end - t.start) as usize, g.len);
+    if a == n && b == n {
+        return None;
+    }
+    let anchor = rf[(t.start - 1 - off) as usize].to_ascii_uppercase();
+    let deleted = n.saturating_sub(a.min(b));
+    let allele = |l: usize| [vec![anchor], vec![t.base; l + deleted - n]].concat();
+    let (alt, alt2, gt, ad) = if a == b {
+        (allele(a), None, (1, 1), (0, g.reads))
+    } else if a == n {
+        (allele(b), None, (0, 1), (g.support[0], g.support[1]))
+    } else if b == n {
+        (allele(a), None, (0, 1), (g.support[1], g.support[0]))
+    } else {
+        (allele(a), Some(allele(b)), (1, 2), (0, g.reads))
+    };
+    let allele = Allele { pos: t.start - 1, r#ref: allele(n), alt };
+    Some(Call { chrom: chrom.to_string(), allele, alt2, filter: "PASS".into(), fs: 0.0, sor: 0.0, qual: g.qual.max(0.0), gt, gq: g.gq.round() as u32, ad, dp: g.reads, pl: [0, 0, 0] })
 }
 
 pub fn write_vcf(path: &str, sample: &str, contigs: &[(String, u64)], calls: &[Call]) -> io::Result<()> {

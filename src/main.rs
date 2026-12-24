@@ -22,6 +22,8 @@ mod refseq;
 mod report;
 mod runlog;
 mod sv;
+mod panel;
+mod tract;
 mod util;
 mod update;
 
