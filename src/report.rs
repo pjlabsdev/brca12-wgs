@@ -40,9 +40,11 @@ const MSG: &[(&str, &str, &str)] = &[
     ("cnv-not-assessable", "Exon-Kopienzahl nicht beurteilbar: { $reason }", "Exon copy number not assessable: { $reason }"),
     ("cnv-reason-gc", "die Exon-Tiefe hängt vom GC-Gehalt ab", "the exon depth depends on the GC content"),
     ("cnv-reason-controls", "Kontrollfenster fehlen in der Eingabe", "control windows missing in the input"),
+    ("uncertain-places", "Unsicher: Varianten, deren Genotyp die Reads nicht sicher belegen: { $variants }; Wiederholungen, deren Länge sie nicht entscheiden: { $repeats }", "Uncertain: variants whose genotype the reads do not settle: { $variants }; repeats whose length they do not decide: { $repeats }"),
     ("col-gene", "Gen", "Gene"),
     ("col-result", "Ergebnis", "Result"),
     ("col-small", "Kleine Varianten (PASS)", "Small variants (PASS)"),
+    ("col-small-uncertain", "Unsichere Varianten", "Uncertain variants"),
     ("col-plp", "ClinVar pathogen", "ClinVar pathogenic"),
     ("col-lof", "Funktionsverlust", "Loss of function"),
     ("col-depth", "Tiefe Exons", "Exon depth"),
@@ -52,6 +54,16 @@ const MSG: &[(&str, &str, &str)] = &[
     ("col-class", "Einstufung", "Class"),
     ("col-genotype", "Genotyp", "Genotype"),
     ("col-clinvar", "ClinVar", "ClinVar"),
+    ("col-filter", "Filter", "Filter"),
+    ("col-gq", "Genotypqualität (GQ)", "Genotype quality (GQ)"),
+    ("col-reads", "Reads mit Variante / gesamt", "Reads with variant / all"),
+    ("col-place", "Ort (GRCh38)", "Place (GRCh38)"),
+    ("col-repeat", "Wiederholung", "Repeat"),
+    ("col-ref-length", "Länge Referenz (bp)", "Reference length (bp)"),
+    ("col-lengths", "Länge je Allel (bp)", "Length per allele (bp)"),
+    ("col-second", "Nächstbeste Antwort (bp)", "Next best answer (bp)"),
+    ("table-uncertain-variants", "Varianten mit unsicherem Genotyp", "Variants with an uncertain genotype"),
+    ("table-uncertain-repeats", "Wiederholungen, die die Reads nicht entscheiden", "Repeats the reads do not decide"),
     ("table-genes", "Ergebnis je Gen", "Result per gene"),
     ("table-findings", "Befunde (pathogen oder zu bestätigen)", "Findings (pathogenic or to confirm)"),
     ("chart-exons", "Exons nach Status", "Exons by status"),
@@ -73,6 +85,7 @@ const MSG: &[(&str, &str, &str)] = &[
     ("limit-homopolymer", "Indel-Längen in langen Homopolymeren können falsch sein.", "Indel lengths in long homopolymers can be wrong."),
     ("limit-other", "Andere Gene, mosaike Varianten und Varianten in schlecht abgedeckten Bereichen werden nicht erfasst.", "Other genes, mosaic variants and variants in poorly covered regions are not covered."),
     ("limit-uncertain", "Unsichere Exons in dieser Probe: { $exons }.", "Uncertain exons in this sample: { $exons }."),
+    ("limit-repeats", "In langen Wiederholungen gilt eine Stelle auch bei hoher Genotypqualität (GQ) als unsicher, weil kurze Reads sie nicht ganz überspannen oder die Länge dort beim Vervielfältigen verrutscht.", "In long repeats a place counts as uncertain even with a high genotype quality (GQ), because short reads do not span it whole or its length slips in amplification."),
 ];
 
 fn tx(key: &str, args: Value) -> Value {
@@ -161,7 +174,14 @@ pub fn build(prefix: &str) -> Result<Value, String> {
         "notice": tx("ruo", json!({})),
     });
 
-    // key findings: the result of each gene, then the exon copy number when it could not be judged
+    // what the reads do not settle: variants in the gene regions without PASS, and the undecided repeats.
+    // Without "repeats" in the result (BRCA12_LOW_GQ=0, results before it) the part stays as it was.
+    let marked = rep["repeats"].is_object();
+    let unsure: Vec<&Value> = variants.iter().filter(|v| marked && v["in_gene_region"] == true && v["filter"] != "PASS").collect();
+    let undecided = rep["repeats"]["uncertain"].as_array().unwrap_or(&empty);
+
+    // key findings: the result of each gene, what stays uncertain, then the exon copy number when it
+    // could not be judged
     let mut findings = vec![];
     for (gi, g) in genes.iter().enumerate() {
         let gene = s(&g["gene"]);
@@ -173,10 +193,16 @@ pub fn build(prefix: &str) -> Result<Value, String> {
             Some("pathogenic") => ("gene-pathogenic", "certain"),
             Some("candidate") => ("gene-candidate", "partial"),
             Some("not_assessable") => ("gene-not-assessable", "none"),
+            // "nothing found" is only as sure as the exons it rests on
+            _ if marked && g["coverage"]["uncertain_exons"].as_array().is_some_and(|a| !a.is_empty()) => ("gene-none", "partial"),
             _ => ("gene-none", "certain"),
         };
         findings.push(json!({"id": format!("result-{gene}"), "text": tx(key, json!({"gene": gene, "what": what.join("; ")})), "certainty": {"level": level},
                              "source": {"file": file, "path": format!("genes[{gi}]")}}));
+    }
+    if !unsure.is_empty() || !undecided.is_empty() {
+        findings.push(json!({"id": "uncertain-places", "text": tx("uncertain-places", json!({"variants": unsure.len(), "repeats": undecided.len()})), "certainty": {"level": "partial"},
+                             "source": {"file": file, "path": "repeats"}}));
     }
     let cnv = &rep["exon_copy_number"];
     if cnv["enabled"] != true {
@@ -187,8 +213,18 @@ pub fn build(prefix: &str) -> Result<Value, String> {
 
     // results: genes, findings, exons by status
     let col = |ks: &[&str]| ks.iter().map(|k| tx(k, json!({}))).collect::<Vec<_>>();
-    let grows: Vec<Value> = genes.iter().map(|g| json!([g["gene"], g["result"], g["small_variants"], g["clinvar_plp"], g["loss_of_function"],
-        g["coverage"]["coding_mean_depth"], g["coverage"]["pct20x"], g["coverage"]["uncertain_exons"].as_array().map(|a| a.len()).unwrap_or(0)])).collect();
+    let mut gcols = vec!["col-gene", "col-result", "col-small", "col-plp", "col-lof", "col-depth", "col-pct20", "col-uncertain"];
+    if marked {
+        gcols.insert(3, "col-small-uncertain");
+    }
+    let grows: Vec<Value> = genes.iter().map(|g| {
+        let mut row = vec![g["gene"].clone(), g["result"].clone(), g["small_variants"].clone(), g["clinvar_plp"].clone(), g["loss_of_function"].clone(),
+            g["coverage"]["coding_mean_depth"].clone(), g["coverage"]["pct20x"].clone(), json!(g["coverage"]["uncertain_exons"].as_array().map(|a| a.len()).unwrap_or(0))];
+        if marked {
+            row.insert(3, json!(unsure.iter().filter(|v| v["gene"] == g["gene"]).count()));
+        }
+        json!(row)
+    }).collect();
     let frows: Vec<Value> = variants.iter().filter(|v| v["in_gene_region"] == true && (v["class"] == "pathogenic" || v["class"] == "candidate"))
         .map(|v| {
             // a pathogenic allele that fails a filter makes the gene a candidate (output::run): same here
@@ -203,11 +239,22 @@ pub fn build(prefix: &str) -> Result<Value, String> {
             ys.push(json!(exons.iter().filter(|e| e["gene"] == gene && e["status"] == st).count()));
         }
     }
-    let results = json!([
-        {"id": "genes", "kind": "table", "title": tx("table-genes", json!({})), "columns": col(&["col-gene", "col-result", "col-small", "col-plp", "col-lof", "col-depth", "col-pct20", "col-uncertain"]), "rows": grows},
-        {"id": "findings", "kind": "table", "title": tx("table-findings", json!({})), "columns": col(&["col-gene", "col-variant", "col-class", "col-genotype", "col-clinvar"]), "rows": frows},
-        {"id": "exons", "kind": "chart", "title": tx("chart-exons", json!({})), "chart": {"type": "bar", "x": {"label": tx("chart-exons-x", json!({})), "values": xs}, "y": {"label": tx("chart-exons-y", json!({})), "values": ys}}},
-    ]);
+    let mut results = vec![
+        json!({"id": "genes", "kind": "table", "title": tx("table-genes", json!({})), "columns": col(&gcols), "rows": grows}),
+        json!({"id": "findings", "kind": "table", "title": tx("table-findings", json!({})), "columns": col(&["col-gene", "col-variant", "col-class", "col-genotype", "col-clinvar"]), "rows": frows}),
+        json!({"id": "exons", "kind": "chart", "title": tx("chart-exons", json!({})), "chart": {"type": "bar", "x": {"label": tx("chart-exons-x", json!({})), "values": xs}, "y": {"label": tx("chart-exons-y", json!({})), "values": ys}}}),
+    ];
+    if !unsure.is_empty() {
+        let rows: Vec<Value> = unsure.iter().map(|v| json!([v["gene"], vname(v), v["genotype"], v["gq"], format!("{} / {}", v["alt_reads"], v["depth"]), v["filter"], v["clinvar"]["significance"]])).collect();
+        results.push(json!({"id": "uncertain_variants", "kind": "table", "title": tx("table-uncertain-variants", json!({})),
+            "columns": col(&["col-gene", "col-variant", "col-genotype", "col-gq", "col-reads", "col-filter", "col-clinvar"]), "rows": rows}));
+    }
+    if !undecided.is_empty() {
+        let two = |v: &Value| v.as_array().map(|a| json!(a.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" / "))).unwrap_or(Value::Null);
+        let rows: Vec<Value> = undecided.iter().map(|x| json!([x["gene"], format!("{}:{}-{}", s(&x["chrom"]), x["start"], x["end"]), x["repeat"], x["reference_length"], two(&x["lengths"]), two(&x["second_best_lengths"]), x["gq"]])).collect();
+        results.push(json!({"id": "uncertain_repeats", "kind": "table", "title": tx("table-uncertain-repeats", json!({})),
+            "columns": col(&["col-gene", "col-place", "col-repeat", "col-ref-length", "col-lengths", "col-second", "col-gq"]), "rows": rows}));
+    }
 
     let th_depth = crate::output::MIN_ASSESSABLE_DEPTH;
     let th_pct = crate::output::MIN_ASSESSABLE_PCT20;
@@ -230,6 +277,9 @@ pub fn build(prefix: &str) -> Result<Value, String> {
     if !unc.is_empty() {
         limits.push(json!({"text": tx("limit-uncertain", json!({"exons": unc.join(", ")})), "sample": true}));
     }
+    if !unsure.is_empty() || !undecided.is_empty() {
+        limits.push(json!({"text": tx("limit-repeats", json!({})), "sample": true}));
+    }
     let refs = vec![
         json!({"id": "brca12-wgs", "apa": format!("Jungwirth, P. (2026). brca12-wgs: BRCA1/BRCA2 germline analysis from whole-genome sequencing (Version {}) [Computer software]. Zenodo.", s(&rep["version"])), "doi": DOI}),
         json!({"id": "mane", "apa": "Morales, J., Pujar, S., Loveland, J. E., et al. (2022). A joint NCBI and EMBL-EBI transcript set for clinical genomics and research. Nature, 604, 310–315.", "doi": "10.1038/s41586-022-04558-8"}),
@@ -243,7 +293,7 @@ pub fn build(prefix: &str) -> Result<Value, String> {
     part.insert("schema".into(), json!(SCHEMA));
     part.insert("head".into(), head);
     part.insert("findings".into(), json!(findings));
-    part.insert("results".into(), results);
+    part.insert("results".into(), json!(results));
     part.insert("quality".into(), json!({"ok": all_ok, "items": quality}));
     part.insert("method".into(), json!({"text": tx("method-text", json!({})), "paper": {"text": tx("method-paper", json!({"link": link})), "doi": DOI, "url": crate::html::SOURCE}}));
     part.insert("validation".into(), json!(validation));
@@ -399,8 +449,36 @@ mod tests {
         assert!(en.contains("Exon copy number not assessable: the exon depth depends on the GC content"), "{en}");
         assert!(en.contains("Exons by status: BRCA1 ok: 1, BRCA1 uncertain: 1, BRCA2 ok: 1, BRCA2 uncertain: 0"), "{en}");
         assert_eq!(part["quality"]["ok"], false);
+        // a result without "repeats" (BRCA12_LOW_GQ=0) says nothing about uncertain places
+        assert!(!en.contains("Uncertain variants") && !en.contains("Uncertain: "), "{en}");
+        assert_eq!(part["results"].as_array().unwrap().len(), 3);
         let de = text(&part, true);
         assert!(de.contains("BRCA2: pathogene Variante gefunden") && de.contains("Exon-Kopienzahl nicht beurteilbar"), "{de}");
+        // what the reads do not settle stands in the part: key finding, number per gene, both tables
+        let mut unsure = rep.clone();
+        unsure["variants"].as_array_mut().unwrap().push(json!({"gene": "BRCA2", "chrom": "chr13", "pos": 32349216, "ref": "CA", "alt": "C", "hgvs_c": "NM_000059.4:c.7007+2343del", "hgvs_p": null,
+            "class": "benign", "genotype": "0/1", "filter": "GQ", "gq": 21, "alt_reads": 14, "depth": 19, "in_gene_region": true, "clinvar": null}));
+        unsure["variants"][0]["filter"] = json!("PASS");
+        unsure["repeats"] = json!({"checked": 9, "certain": 7, "uncertain": [
+            {"gene": "BRCA2", "chrom": "chr13", "start": 32349217, "end": 32349239, "repeat": "A", "reference_length": 23, "lengths": [22, 23], "second_best_lengths": [23, 23], "gq": 21.0},
+            {"gene": "BRCA1", "chrom": "chr17", "start": 43100502, "end": 43100710, "repeat": "TA", "reference_length": 209, "lengths": null, "second_best_lengths": null, "gq": null}]});
+        std::fs::write(format!("{p}.json"), unsure.to_string()).unwrap();
+        let part = build(p).unwrap();
+        let en = text(&part, false);
+        assert!(en.contains("Uncertain: variants whose genotype the reads do not settle: 1; repeats whose length they do not decide: 2"), "{en}");
+        assert!(en.contains("  BRCA2 | NM_000059.4:c.7007+2343del | 0/1 | 21 | 14 / 19 | GQ | -"), "{en}");
+        assert!(en.contains("  BRCA2 | chr13:32349217-32349239 | A | 23 | 22 / 23 | 23 / 23 | 21.0"), "{en}");
+        assert!(en.contains("  BRCA1 | chr17:43100502-43100710 | TA | 209 | - | - | -"), "{en}");
+        assert!(text(&part, true).contains("nicht sicher belegen: 1; "));
+        let level = |id: &str| part["findings"].as_array().unwrap().iter().find(|f| f["id"] == id).map(|f| f["certainty"]["level"].clone());
+        assert_eq!(level("uncertain-places"), Some(json!("partial")));
+        assert_eq!(level("result-BRCA1"), Some(json!("partial")), "an uncertain exon limits \"nothing found\"");
+        for t in part["results"].as_array().unwrap().iter().filter(|t| t["kind"] == "table") {
+            for row in t["rows"].as_array().unwrap() {
+                assert_eq!(row.as_array().unwrap().len(), t["columns"].as_array().unwrap().len(), "{}", t["id"]);
+            }
+        }
+        assert_eq!((&part["results"][0]["rows"][0][3], &part["results"][0]["rows"][1][3]), (&json!(0), &json!(1)));
         std::fs::remove_dir_all(&dir).ok();
     }
 }
