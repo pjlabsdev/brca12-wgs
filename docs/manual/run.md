@@ -17,7 +17,7 @@ bases. A BAM or CRAM of another assembly than GRCh38 or GRCh37 is refused (BW-E0
 
 **GRCh37 input** (hs37d5 with `17`, hg19 with `chr17`, recognised by the lengths of chr13 and chr17)
 is lifted to GRCh38 while it is read, and the whole analysis runs on GRCh38: the program holds the
-ungapped blocks of the UCSC chain hg38ToHg19 on chr13 and chr17 (3246 blocks). A read inside one block
+ungapped blocks between the two sequences of chr13 and chr17 (999 blocks). A read inside one block
 moves by the offset of that block (its CIGAR stays valid), and so do its mate and SA positions; a read
 across a block border is left out and counted (run log, `input.lift` in PREFIX.json). The result page
 and PREFIX.json name the input assembly. Both genes lie each inside one block (BRCA1 +1,847,983 bp,

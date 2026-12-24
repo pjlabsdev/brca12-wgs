@@ -1,6 +1,6 @@
 //! GRCh37 input (hs37d5 "17" or hg19 "chr17"): the reads are lifted to GRCh38 while they are read, so
 //! that the whole analysis runs unchanged on GRCh38. The built-in reference pack (src/refseq.rs) holds
-//! the ungapped blocks of the UCSC chain hg38ToHg19 on chr13 and chr17. A read that lies completely
+//! ungapped blocks between the two sequences of chr13 and chr17 (src/liftblocks.rs). A read that lies completely
 //! inside one block is moved by the offset of that block (its CIGAR stays valid: a block has no gap);
 //! a read across a block border is left out and counted. Mate and SA positions are lifted the same
 //! way; a mate outside every block is treated as unplaced. BRCA12_LIFT37=0 refuses GRCh37 input as
@@ -77,14 +77,14 @@ pub fn pos37(chrom: &str, p: u64) -> Option<u64> {
     pos37_near(chrom, p, None)
 }
 
-/// as pos37; the chain blocks overlap in GRCh37 (one GRCh37 stretch can have several GRCh38 places,
+/// as pos37; blocks can overlap in GRCh37 (one GRCh37 stretch can have several GRCh38 places,
 /// e.g. chr17:41.38-41.47 Mb right of BRCA1), so every containing block is looked at: the block with
 /// offset `prefer` (the one the read itself was fetched in) wins, otherwise the longest one
 pub fn pos37_near(chrom: &str, p: u64, prefer: Option<i64>) -> Option<u64> {
     block37_near(chrom, p, prefer).map(|(s37, _, s38)| p - s37 + s38)
 }
 
-/// the chain block (GRCh37 start, end, GRCh38 start) that places GRCh37 position p (see pos37_near)
+/// the block (GRCh37 start, end, GRCh38 start) that places GRCh37 position p (see pos37_near)
 fn block37_near(chrom: &str, p: u64, prefer: Option<i64>) -> Option<(u64, u64, u64)> {
     let b = blocks().get(chrom)?;
     let n = b.by37.partition_point(|x| x.0 <= p);
@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn brca_blocks() {
-        // BRCA1 and BRCA2 lie each in one block of the chain (offsets +1847983 and -574137)
+        // BRCA1 and BRCA2 lie each in one block (offsets +1847983 and -574137)
         assert_eq!(pos37("chr17", 41_196_311), Some(43_044_294));
         assert_eq!(pos37("chr13", 32_889_213), Some(32_315_076));
         // overlapping blocks: the long block starting at 41400511 contains it (a later short one does not)
