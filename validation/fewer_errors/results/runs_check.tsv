@@ -1,0 +1,13 @@
+caller	reads	errors
+main	no read shows the length	9
+main	reads do not decide	519
+main	reads prefer another length (10 to 10000 : 1)	144
+main	reads refute the truth (more than 10000 : 1)	197
+gatk	no read shows the length	9
+gatk	reads do not decide	508
+gatk	reads prefer another length (10 to 10000 : 1)	145
+gatk	reads refute the truth (more than 10000 : 1)	201
+new	no read shows the length	8
+new	reads do not decide	232
+new	reads prefer another length (10 to 10000 : 1)	173
+new	reads refute the truth (more than 10000 : 1)	199
