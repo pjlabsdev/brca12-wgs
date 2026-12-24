@@ -82,7 +82,7 @@ One line per gene.
 | `pct20x` | share of exon bases with depth >= 20, weighted by exon length |
 | `uncertain_exons` | exons marked uncertain (see `OUTPREFIX.exons.tsv`), comma-separated |
 | `low_coverage_bp` | bases of the gene region (introns included) with depth < 10 |
-| `statement` | the overall statement for the gene in one sentence: result (pathogenic variant found / finding that needs confirmation / no pathogenic variant found), exon coverage, and which exons are uncertain or that all exons were checked; in the JSON as `statement` with `en` and `de` |
+| `statement` | the overall statement for the gene in one sentence: result (pathogenic variant found / finding that needs confirmation / no pathogenic variant found), exon coverage, and which exons are uncertain or that all exons were checked; in the JSON as `statement` with `en` and `de`. "No pathogenic variant found" names what is not ruled out: exon deletions and duplications when the exon copy number was not determined, variants in uncertain exons, variants at coding places the reads do not decide; in the JSON also as `not_ruled_out`, a list of `code` (`exon_copy_number`, `uncertain_exons`, `undecided_coding`), `en` and `de`, empty when nothing is open |
 
 ## OUTPREFIX.variants.tsv
 

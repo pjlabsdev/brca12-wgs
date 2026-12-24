@@ -17,5 +17,8 @@ it again; `--text de` or `--text en` also prints it as plain text.
 | `messages` | all texts in German and English (Fluent syntax); texts in the part are keys with arguments |
 | `checksum` | crc32 of the part as compact JSON without this field |
 
-"No pathogenic variant found" has the certainty `partial` instead of `certain` when exons of the gene
-are uncertain. With `BRCA12_LOW_GQ=0` nothing is marked, and findings, tables and limits are the ones before this change.
+"No pathogenic variant found" has the certainty `certain` only when nothing is left open. Otherwise it
+is `partial`, and the sentence names what is not ruled out (`not_ruled_out` of the gene in
+`PREFIX.json`): exon deletions and duplications when the exon copy number was not determined, variants
+in uncertain exons, variants at coding places the reads do not decide. With `BRCA12_LOW_GQ=0` nothing
+is marked, and findings, tables and limits are the ones before this change.

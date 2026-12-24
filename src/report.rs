@@ -36,6 +36,14 @@ const MSG: &[(&str, &str, &str)] = &[
     ("gene-pathogenic", "{ $gene }: pathogene Variante gefunden ({ $what })", "{ $gene }: pathogenic variant found ({ $what })"),
     ("gene-candidate", "{ $gene }: Befund, der bestätigt werden muss ({ $what })", "{ $gene }: finding that needs confirmation ({ $what })"),
     ("gene-none", "{ $gene }: keine pathogene Variante gefunden", "{ $gene }: no pathogenic variant found"),
+    ("gene-none-open", "{ $gene }: keine pathogene Variante gefunden. Nicht ausgeschlossen: { $open }", "{ $gene }: no pathogenic variant found. Not ruled out: { $open }"),
+    ("open-cnv", "Exon-Deletionen und -Duplikationen", "exon deletions and duplications"),
+    ("open-exons", "Varianten in den unsicheren Exons", "variants in the uncertain exons"),
+    ("open-cnv-exons", "Exon-Deletionen und -Duplikationen; Varianten in den unsicheren Exons", "exon deletions and duplications; variants in the uncertain exons"),
+    ("open-coding", "Varianten an kodierenden Stellen, die die Reads nicht entscheiden", "variants at coding places the reads do not decide"),
+    ("open-cnv-coding", "Exon-Deletionen und -Duplikationen; Varianten an kodierenden Stellen, die die Reads nicht entscheiden", "exon deletions and duplications; variants at coding places the reads do not decide"),
+    ("open-exons-coding", "Varianten in den unsicheren Exons; Varianten an kodierenden Stellen, die die Reads nicht entscheiden", "variants in the uncertain exons; variants at coding places the reads do not decide"),
+    ("open-cnv-exons-coding", "Exon-Deletionen und -Duplikationen; Varianten in den unsicheren Exons; Varianten an kodierenden Stellen, die die Reads nicht entscheiden", "exon deletions and duplications; variants in the uncertain exons; variants at coding places the reads do not decide"),
     ("gene-not-assessable", "{ $gene }: nicht beurteilbar, die Exons sind zu gering abgedeckt", "{ $gene }: not assessable, the exons are covered too little"),
     ("cnv-not-assessable", "Exon-Kopienzahl nicht beurteilbar: { $reason }", "Exon copy number not assessable: { $reason }"),
     ("cnv-reason-gc", "die Exon-Tiefe hängt vom GC-Gehalt ab", "the exon depth depends on the GC content"),
@@ -189,15 +197,17 @@ pub fn build(prefix: &str) -> Result<Value, String> {
         let mut what: Vec<String> = mine.iter().map(|v| vname(v)).collect();
         what.extend(g["exon_copy_number"].as_array().into_iter().flatten().map(|c| format!("exon {} {}", s(&c["type"]), c["affected_exons"].as_array().map(|a| a.iter().map(s).collect::<Vec<_>>().join(", ")).unwrap_or_default())));
         what.extend(g["structural_variants"].as_array().into_iter().flatten().filter(|x| x["class"] == "pathogenic" || x["class"] == "candidate").map(|x| s(&x["type"]["en"])));
+        let codes: Vec<&str> = g["not_ruled_out"].as_array().into_iter().flatten().filter_map(|o| o["code"].as_str()).collect();
+        let open: Vec<&str> = [("exon_copy_number", "cnv"), ("uncertain_exons", "exons"), ("undecided_coding", "coding")].iter().filter(|o| codes.contains(&o.0)).map(|o| o.1).collect();
         let (key, level) = match g["result"].as_str() {
             Some("pathogenic") => ("gene-pathogenic", "certain"),
             Some("candidate") => ("gene-candidate", "partial"),
             Some("not_assessable") => ("gene-not-assessable", "none"),
-            // "nothing found" is only as sure as the exons it rests on
-            _ if marked && g["coverage"]["uncertain_exons"].as_array().is_some_and(|a| !a.is_empty()) => ("gene-none", "partial"),
+            // "nothing found" is only as sure as what it rests on
+            _ if !open.is_empty() => ("gene-none-open", "partial"),
             _ => ("gene-none", "certain"),
         };
-        findings.push(json!({"id": format!("result-{gene}"), "text": tx(key, json!({"gene": gene, "what": what.join("; ")})), "certainty": {"level": level},
+        findings.push(json!({"id": format!("result-{gene}"), "text": tx(key, if key == "gene-none-open" { json!({"gene": gene, "open": tx(&format!("open-{}", open.join("-")), json!({}))}) } else { json!({"gene": gene, "what": what.join("; ")}) }), "certainty": {"level": level},
                              "source": {"file": file, "path": format!("genes[{gi}]")}}));
     }
     if !unsure.is_empty() || !undecided.is_empty() {
@@ -462,6 +472,7 @@ mod tests {
         unsure["repeats"] = json!({"checked": 9, "certain": 7, "uncertain": [
             {"gene": "BRCA2", "chrom": "chr13", "start": 32349217, "end": 32349239, "repeat": "A", "reference_length": 23, "lengths": [22, 23], "second_best_lengths": [23, 23], "gq": 21.0},
             {"gene": "BRCA1", "chrom": "chr17", "start": 43100502, "end": 43100710, "repeat": "TA", "reference_length": 209, "lengths": null, "second_best_lengths": null, "gq": null}]});
+        unsure["genes"][0]["not_ruled_out"] = json!([{"code": "exon_copy_number"}, {"code": "uncertain_exons"}]);
         std::fs::write(format!("{p}.json"), unsure.to_string()).unwrap();
         let part = build(p).unwrap();
         let en = text(&part, false);
@@ -472,7 +483,8 @@ mod tests {
         assert!(text(&part, true).contains("nicht sicher belegen: 1; "));
         let level = |id: &str| part["findings"].as_array().unwrap().iter().find(|f| f["id"] == id).map(|f| f["certainty"]["level"].clone());
         assert_eq!(level("uncertain-places"), Some(json!("partial")));
-        assert_eq!(level("result-BRCA1"), Some(json!("partial")), "an uncertain exon limits \"nothing found\"");
+        assert_eq!(level("result-BRCA1"), Some(json!("partial")), "what is not ruled out limits \"nothing found\"");
+        assert!(en.contains("BRCA1: no pathogenic variant found. Not ruled out: exon deletions and duplications; variants in the uncertain exons"), "{en}");
         for t in part["results"].as_array().unwrap().iter().filter(|t| t["kind"] == "table") {
             for row in t["rows"].as_array().unwrap() {
                 assert_eq!(row.as_array().unwrap().len(), t["columns"].as_array().unwrap().len(), "{}", t["id"]);

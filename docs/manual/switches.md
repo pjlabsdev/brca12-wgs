@@ -29,7 +29,7 @@ again. After the change is confirmed on unseen data, the switch is removed in th
 | `BRCA12_TRACT` | on | `0`: indels in homopolymer runs of 10 bases and more come from the pair-HMM only, not from the run lengths the reads show |
 | `BRCA12_PANEL` | on | `0`: the TA repeat region in BRCA1 (chr17:43100501-43100710) is called by the pair-HMM only, without the known sequences of the region |
 | `BRCA12_CLIP` | on | `0`: no candidates from read ends the aligner cut off (duplications and deletions of 10 to 100 bases) |
-| `BRCA12_LOW_GQ` | on | `0`: no filter `GQ` for uncertain genotypes and no list of repeats (`PREFIX.repeats.tsv`, `repeats` in the JSON) |
+| `BRCA12_LOW_GQ` | on | `0`: no filter `GQ` for uncertain genotypes and no list of repeats (`PREFIX.repeats.tsv`, `repeats` in the JSON), and no list of what "no pathogenic variant found" leaves open |
 | `BRCA12_MISMAP` | 5.0 | log10 a read can argue for one allele over another; `0` turns the cap off |
 | `BRCA12_STUTTER_CAP` | 2.0 | log10 a read can argue against an indel allele in a repeat tract of 10 bp or more |
 | `BRCA12_SV_FLANK` | 250000 | bp around each gene in which deletions and inversions are searched from read pairs and split reads (also aligned from FASTQ); `0`: only the gene region (gene +/- 2 kb from FASTQ) |
