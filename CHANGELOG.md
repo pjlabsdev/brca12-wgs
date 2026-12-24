@@ -5,6 +5,7 @@
 - Fewer errors in long repeats: the length of homopolymer runs of 10 to 60 bases is read off the reads directly, with the slippage of the sample measured (`src/tract.rs`, off with `BRCA12_TRACT=0`), and the TA repeat region in an intron of BRCA1 (chr17:43100501-43100710) is called with known sequences of the region (`src/panel.rs`, `assets/brca1_repeat_haplotypes.tsv`, off with `BRCA12_PANEL=0`). SNV and indel errors in the gene loci against assemblies: 1692 to 976 on 92 check genomes (GATK HaplotypeCaller 1471), 2265 to 1208 on 130 development genomes (GATK 2153); GIAB HG002-HG004, PCR-free and PCR-plus: indel errors 25 to 9, SNV errors 6 to 2. New records of these steps have FS and SOR 0.000. Details and what is left: `validation/fewer_errors`.
 - Small variants in about a third of the time: the pair-HMM computes the part that haplotypes share only once; the result stays the same.
 - `brca12-validate`: groups of more than 10 records are compared by whole chromosomes. Before, they were counted as errors even when the sequences were equal, for every caller. The assembly truth is now built from the raw pangenome VCF: the vcfwave form used for the 2.0 report does not always give back the assembly sequence, so the HPRC numbers of that report will be corrected with the next version.
+- GRCh37 input: the blocks between GRCh38 and GRCh37 are now computed from the two sequences by `build-refpack` itself (`src/liftblocks.rs`, 999 blocks) instead of being taken from the UCSC chain file hg38ToHg19, which is free for non-commercial use only; the option `--chain` is gone. In the windows the analysis reads, chr13 is the same and chr17 differs in 5,350 of 830,033 bases, none in the gene loci, nearly all upstream of BRCA1 where GRCh37 lacks sequence. Full runs of 8 GRCh37 30x genomes of the 1000 Genomes Project (BRCA regions): gene, variant and exon tables byte-identical, in the JSON only the counts of lifted and left-out reads differ. No release had the UCSC blocks.
 - `CONTRIBUTING.md` and issue forms for bug reports, feature requests and validation requests; the README says which validation data are wanted most.
 - README: a "Quickstart" box and a section "Why this is different" at the top, so that a first visitor sees in a few lines how to start and what the tool does better; every number there also stands in the tables further down (test `tests/readme_top.rs`).
 - Workflow page in English, as the main page: `docs/ablauf.html` is now English (English is the base language of all PJ Labs reports, German the second language) and the German page moves to `docs/ablauf.de.html`. Both have the same schema, sections and numbers and link to each other. `tests/ablauf_de.rs` checks that both pages stay in step and that no German text is left on the English page; `tests/ablauf.rs` checks the German wording against the code on `docs/ablauf.de.html`.
@@ -29,14 +30,14 @@
   start files no longer ask for a reference; the MCP tool `run_start` takes `reference` as optional.
   New command `brca12-wgs build-refpack GRCh38.fa OUT.pack.gz` builds the pack (40 s).
 - GRCh37 BAM and CRAM (hs37d5, hg19): the reads are lifted to GRCh38 while they are read (ungapped
-  blocks of the UCSC chain hg38ToHg19 on chr13 and chr17, built into the pack); a read across a block
+  blocks between the two sequences on chr13 and chr17, built into the pack); a read across a block
   border is left out and counted. Results, page and log name the input assembly (`input.assembly`,
   `input.lift`). A GRCh37 CRAM is read without FASTA too (hs37d5 windows and the hs37d5/hg19 contig
   tables with MD5 in the pack, 1.29 MB in all). Limit: to the right of BRCA1 GRCh38 has about 75 kb
   that GRCh37 lacks, so the search for large deletions there sees fewer reads. `BRCA12_LIFT37=0`
   refuses GRCh37 as before. The single steps `call`, `sv`, `readqc` and `exon-cnv` take the
   sequence from the built-in pack for GRCh37 input as `run` does, the read QC too when
-  `--reference` names a GRCh37 FASTA (stopped before with hs37d5 names), and positions in chain
+  `--reference` names a GRCh37 FASTA (stopped before with hs37d5 names), and positions in
   blocks that overlap in GRCh37 (chr17:41.38-41.47 Mb) are placed through every containing block;
   a supplementary alignment must lie whole in one block. HG00096 GRCh37 BRCA slices: all result
   files equal with and without `--reference`.

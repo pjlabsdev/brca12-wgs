@@ -12,6 +12,7 @@ mod exons;
 mod fastq;
 mod hgvs;
 mod lift;
+mod liftblocks;
 mod charts;
 mod html;
 mod mcp;
@@ -322,7 +323,7 @@ fn cmd_run(args: &[String]) -> io::Result<()> {
     let t0 = std::time::Instant::now();
     if lift::input_is37(input, reference.as_deref()) {
         refseq::force_builtin();
-        runlog::decision("read", "input", "GRCh37 input lifted to GRCh38", "chr13/chr17 have their GRCh37 lengths; reads are moved along the ungapped blocks of the chain hg38ToHg19 (BRCA12_LIFT37)", serde_json::json!({"assembly": "GRCh37"}));
+        runlog::decision("read", "input", "GRCh37 input lifted to GRCh38", "chr13/chr17 have their GRCh37 lengths; reads are moved along ungapped blocks between the two sequences (BRCA12_LIFT37)", serde_json::json!({"assembly": "GRCh37"}));
     }
     output::run(&output::Run { input, reference: reference.as_deref(), prefix, exons: &exons_bed, regions: &regions,
                                calling_padding: 200, settings: &exons::DEFAULT })?;
@@ -350,16 +351,16 @@ fn guard37(input: &str, reference: Option<&str>) {
 /// `build-refpack GRCh38.fa OUT.pack.gz`: the built-in reference pack (src/refseq.rs)
 fn cmd_build_refpack(args: &[String]) -> io::Result<()> {
     let (Some(r), Some(o)) = (args.first(), args.get(1)) else {
-        return Err(io::Error::other("usage: brca12-wgs build-refpack GRCh38.fa OUT.pack.gz [--regions BED] [--grch37 hs37d5.fa --hg19 hg19.fa --chain hg38ToHg19.over.chain.gz]"));
+        return Err(io::Error::other("usage: brca12-wgs build-refpack GRCh38.fa OUT.pack.gz [--regions BED] [--grch37 hs37d5.fa --hg19 hg19.fa]"));
     };
     let regions = read_bed(&arg(args, "--regions").unwrap_or_else(|| "assets/brca12_regions.bed".into()))?;
     rayon::ThreadPoolBuilder::new().build_global().ok();
-    let g37 = match (arg(args, "--grch37"), arg(args, "--hg19"), arg(args, "--chain")) {
-        (Some(a), Some(b), Some(c)) => Some((a, b, c)),
-        (None, None, None) => None,
-        _ => return Err(io::Error::other("--grch37 hs37d5.fa, --hg19 hg19.fa and --chain hg38ToHg19.over.chain.gz go together")),
+    let g37 = match (arg(args, "--grch37"), arg(args, "--hg19")) {
+        (Some(a), Some(b)) => Some((a, b)),
+        (None, None) => None,
+        _ => return Err(io::Error::other("--grch37 hs37d5.fa and --hg19 hg19.fa go together")),
     };
-    fastq::build_refpack(r, &regions, o, g37.as_ref().map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str())))
+    fastq::build_refpack(r, &regions, o, g37.as_ref().map(|(a, b)| (a.as_str(), b.as_str())))
 }
 
 fn cmd_call(args: &[String]) -> io::Result<()> {

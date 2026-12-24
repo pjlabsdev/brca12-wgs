@@ -190,7 +190,7 @@ fn fetch_with(path: &str, reference: Option<&str>, region: &str, depth_only: boo
     let (rd, header) = open(path, reference)?;
     let tid_of = |id: Option<usize>| id.map(|i| i as i32).unwrap_or(-1);
     let names: Vec<String> = header.reference_sequences().keys().map(|k| k.to_string()).collect();
-    // GRCh37 input: the GRCh38 region in GRCh37 pieces, one per chain block (src/lift.rs)
+    // GRCh37 input: the GRCh38 region in GRCh37 pieces, one per block (src/lift.rs)
     let queries: Vec<(noodles::core::Region, Option<(u64, u64, i64)>)> = if crate::lift::input_is37(path, reference) {
         let (c, se) = region.rsplit_once(':').ok_or_else(|| io::Error::other(format!("region {region}")))?;
         let (s, e) = se.split_once('-').ok_or_else(|| io::Error::other(format!("region {region}")))?;

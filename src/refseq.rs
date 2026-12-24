@@ -54,7 +54,7 @@ pub struct Pack {
     pub unique_bits: Vec<Vec<u8>>,
     /// decoy loci per target set, keyed by the checksum of the target 31-mers (fastq::scan_reference)
     pub decoys: Vec<(u64, Vec<(String, u64, u64)>)>,
-    /// GRCh37: ungapped blocks of the chain hg38ToHg19 on chr13 and chr17, + strand:
+    /// GRCh37: ungapped blocks to GRCh38 on chr13 and chr17, + strand (src/liftblocks.rs):
     /// (GRCh38 chrom, GRCh38 start, GRCh38 end, GRCh37 start), 0-based, sorted
     pub lift: Vec<(String, u64, u64, u64)>,
     /// GRCh37 contig tables (label, then name, length, MD5): hs37d5 ("17") and hg19 ("chr17")
