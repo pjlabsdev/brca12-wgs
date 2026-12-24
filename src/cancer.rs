@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 const TABLE: &str = include_str!("../assets/cancer_associations.json");
 
-fn interpretation(gene: &str, association: &str, status: &str, risk: &Value) -> Value {
+fn interpretation(gene: &str, association: &str, status: &str, open: bool, risk: &Value) -> Value {
     let r = |l: &str| risk[l].as_str().unwrap_or("").to_string();
     if association == "not_established" {
         return json!({"en": format!("{gene} is not an established risk gene for this cancer type; the result does not change that."),
@@ -24,17 +24,19 @@ fn interpretation(gene: &str, association: &str, status: &str, risk: &Value) -> 
             "de": format!("{gene} nicht beurteilbar: die Exons sind für eine Aussage zu gering abgedeckt.")}),
         _ => {
             let (qe, qd) = if association == "possible" { (" (association not certain)", " (Zusammenhang nicht gesichert)") } else { ("", "") };
-            json!({"en": format!("No pathogenic {gene} variant found: no {gene}-related increased risk detected{qe}."),
-                   "de": format!("Keine pathogene {gene}-Variante gefunden: kein {gene}-bedingt erhöhtes Risiko erkennbar{qd}.")})
+            let (oe, od) = if open { (" The check is incomplete, see what is not ruled out in the statement of the gene.", " Die Prüfung ist unvollständig, siehe in der Aussage zum Gen, was nicht ausgeschlossen ist.") } else { ("", "") };
+            json!({"en": format!("No pathogenic {gene} variant found: no {gene}-related increased risk detected{qe}.{oe}"),
+                   "de": format!("Keine pathogene {gene}-Variante gefunden: kein {gene}-bedingt erhöhtes Risiko erkennbar{qd}.{od}")})
         }
     }
 }
 
 /// cancer_risks block of the result JSON; `status` gives the gene result (pathogenic, candidate,
-/// none, not_assessable) of BRCA1 and BRCA2
-pub fn risks(status: &[(&str, &str)]) -> Value {
+/// none, not_assessable) of BRCA1 and BRCA2, and whether "none" leaves something open
+pub fn risks(status: &[(&str, &str, bool)]) -> Value {
     let t: Value = serde_json::from_str(TABLE).expect("bundled cancer table");
     let st = |g: &str| status.iter().find(|x| x.0 == g).map(|x| x.1).unwrap_or("none");
+    let open = |g: &str| status.iter().any(|x| x.0 == g && x.2);
     let cancers: Vec<Value> = t["cancers"]
         .as_array()
         .unwrap()
@@ -47,7 +49,7 @@ pub fn risks(status: &[(&str, &str)]) -> Value {
                     let assoc = info["association"].as_str().unwrap_or("");
                     json!({"gene": g, "association": assoc, "association_label": t["associationLabels"][assoc],
                            "risk_for_carriers": info["risk"], "sources": info["sources"], "status": st(g),
-                           "interpretation": interpretation(g, assoc, st(g), &info["risk"])})
+                           "interpretation": interpretation(g, assoc, st(g), open(g), &info["risk"])})
                 })
                 .collect();
             let mut e = json!({"id": c["id"], "name": c["name"], "genes": genes, "other_genes_not_analysed": c["otherGenes"]});

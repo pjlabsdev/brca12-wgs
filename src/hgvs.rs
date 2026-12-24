@@ -111,6 +111,17 @@ struct TPos {
     off: i64,
 }
 
+/// coding parts of the exons of a gene (MANE Select, 1-based inclusive, with the stop codon)
+pub fn coding(gene: &str) -> Vec<(u64, u64)> {
+    MODELS
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| l.split('\t').collect::<Vec<_>>())
+        .filter(|f| f.len() > 6 && f[0] == gene && (f[4] == "CDS" || f[4] == "stop_codon"))
+        .map(|f| (f[5].parse().unwrap(), f[6].parse().unwrap()))
+        .collect()
+}
+
 impl Tx {
     pub fn load(reference: &str) -> io::Result<Vec<Tx>> {
         let mut out = vec![];

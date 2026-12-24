@@ -127,6 +127,15 @@ fn figure(svg: String, n: usize, caption: &str, de: bool) -> String {
     format!("<figure class=\"panel fig\">{svg}<figcaption>{} {n}: {caption}</figcaption></figure>\n", if de { "Abbildung" } else { "Figure" })
 }
 
+/// style class and label of a gene result; "no finding" with something left open is not shown as all clear
+fn shown(g: &Value, de: bool) -> (&str, &'static str) {
+    let r = g["result"].as_str().unwrap_or("");
+    if r == "none" && g["not_ruled_out"].as_array().is_some_and(|o| !o.is_empty()) {
+        return ("open", if de { "kein Befund, unvollständig" } else { "no finding, incomplete" });
+    }
+    (r, result_label(r, de))
+}
+
 fn result_label(r: &str, de: bool) -> &'static str {
     match (r, de) {
         ("pathogenic", true) => "pathogen",
@@ -248,9 +257,9 @@ fn render_one(rep: &Value, de: bool) -> String {
     let pass_in_genes: u64 = genes.iter().map(|g| g["small_variants"].as_u64().unwrap_or(0)).sum();
     h.push_str("<div class=\"cards\">");
     for g in &genes {
-        let r = g["result"].as_str().unwrap_or("");
-        h.push_str(&format!("<div class=\"card {r}\"><b>{}</b><span>{}</span></div>", result_label(r, de),
-            tip(&format!("{} {}", s(&g["gene"]), t("Ergebnis", "result")), &if de { "Pathogen: ClinVar-pathogene Variante oder bekannte pathogene Gründermutation. Zu bestätigen: Funktionsverlust-Kandidat, Exon-Deletion oder -Duplikation, Strukturvariante in einem Exon. Kein Befund: nichts davon bei ausreichender Abdeckung." } else { "Pathogenic: ClinVar pathogenic variant or known pathogenic founder allele. To confirm: loss-of-function candidate, exon deletion or duplication, structural variant in an exon. No finding: none of these with enough coverage." })));
+        let (r, label) = shown(g, de);
+        h.push_str(&format!("<div class=\"card {r}\"><b>{label}</b><span>{}</span></div>",
+            tip(&format!("{} {}", s(&g["gene"]), t("Ergebnis", "result")), &if de { "Pathogen: ClinVar-pathogene Variante oder bekannte pathogene Gründermutation. Zu bestätigen: Funktionsverlust-Kandidat, Exon-Deletion oder -Duplikation, Strukturvariante in einem Exon. Kein Befund: nichts davon bei ausreichender Abdeckung. Unvollständig: Die Aussage zum Gen nennt, was nicht ausgeschlossen ist." } else { "Pathogenic: ClinVar pathogenic variant or known pathogenic founder allele. To confirm: loss-of-function candidate, exon deletion or duplication, structural variant in an exon. No finding: none of these with enough coverage. Incomplete: the statement of the gene names what is not ruled out." })));
     }
     h.push_str(&format!("<div class=\"card\"><b>{ok_exons} / {}</b><span>{}</span></div>", exons.len(),
         tip(t("Exons sicher abgedeckt", "exons covered safely"), t("Exons mit mittlerer Tiefe ab 20x, mindestens 95 % der Basen ab 20x und höchstens 10 % Reads mit Mapping-Qualität unter 20.", "Exons with mean depth of 20x or more, at least 95 % of bases at 20x or more and at most 10 % of reads with mapping quality below 20."))));
@@ -261,9 +270,9 @@ fn render_one(rep: &Value, de: bool) -> String {
     h.push_str(&format!("<h2>{}</h2>\n<div class=\"panel\"><table class=\"st\"><thead><tr><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>\n",
         t("Gesamtaussage je Gen", "Overall statement per gene"), t("Gen", "Gene"), t("Ergebnis", "Result"), t("Aussage", "Statement")));
     for g in &genes {
-        let r = g["result"].as_str().unwrap_or("");
+        let (r, label) = shown(g, de);
         h.push_str(&format!("<tr><td class=\"g\">{}<span class=\"full\">{}</span></td><td><span class=\"res {r}\">{}</span></td><td>{}</td></tr>\n",
-            s(&g["gene"]), s(&g["transcript"]["refseq"]), result_label(r, de), l(&g["statement"])));
+            s(&g["gene"]), s(&g["transcript"]["refseq"]), label, l(&g["statement"])));
     }
     h.push_str("</tbody></table></div>\n");
     let mut fig = 0usize;
@@ -583,6 +592,15 @@ mod tests {
         assert_eq!(esc("<a&\"b>"), "&lt;a&amp;&quot;b&gt;");
         assert_eq!(date(0), "1970-01-01");
         assert_eq!(date(1_795_426_512), "2026-11-23");
+    }
+
+    /// an incomplete "no finding" is labelled so and does not get the all-clear style
+    #[test]
+    fn incomplete_no_finding() {
+        let g = serde_json::json!({"result": "none", "not_ruled_out": [{"code": "exon_copy_number"}]});
+        assert_eq!(shown(&g, false), ("open", "no finding, incomplete"));
+        assert_eq!(shown(&serde_json::json!({"result": "none", "not_ruled_out": []}), true), ("none", "kein Befund"));
+        assert_eq!(shown(&serde_json::json!({"result": "candidate"}), false), ("candidate", "to confirm"));
     }
 }
 

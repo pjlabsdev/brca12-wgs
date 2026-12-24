@@ -73,6 +73,26 @@ pub fn statement(gene: &str, result: Option<&str>, depth: Option<f64>, pct20: Op
     json!({"en": format!("{en}; {cov_en}; {unc_en}"), "de": format!("{de}; {cov_de}; {unc_de}")})
 }
 
+/// What "no pathogenic variant found" leaves open in a gene: (code, English, German). Without the exon
+/// copy number a deleted or duplicated exon would go unseen; the same holds for a small variant in an
+/// exon with too few reads, or where the reads do not settle the sequence.
+fn open_points(cnv_on: bool, uncertain_exons: bool, undecided_coding: bool) -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut v = vec![];
+    if !*caller::LOW_GQ {
+        return v;
+    }
+    if !cnv_on {
+        v.push(("exon_copy_number", "exon deletions and duplications (exon copy number not determined)", "Exon-Deletionen und -Duplikationen (Exon-Kopienzahl nicht bestimmt)"));
+    }
+    if uncertain_exons {
+        v.push(("uncertain_exons", "variants in the uncertain exons", "Varianten in den unsicheren Exons"));
+    }
+    if undecided_coding {
+        v.push(("undecided_coding", "variants at coding places the reads do not decide", "Varianten an kodierenden Stellen, die die Reads nicht entscheiden"));
+    }
+    v
+}
+
 /// below these (coding depth, share of exon bases >= 20x) a gene without finding is not assessable
 pub const MIN_ASSESSABLE_DEPTH: f64 = 15.0;
 pub const MIN_ASSESSABLE_PCT20: f64 = 80.0;
@@ -536,7 +556,19 @@ pub fn run(r: &Run) -> io::Result<Value> {
         } else {
             gene_cnv.iter().map(|c| cnv_text(c, false)).collect::<Vec<_>>().join("; ")
         };
-        let st = statement(gene, Some(result), depth, pct20, &uncertain, &findings);
+        let mut st = statement(gene, Some(result), depth, pct20, &uncertain, &findings);
+        // a place in a coding exon (with the splice sites, 2 bases) that the reads do not settle
+        let coding = hgvs::coding(gene);
+        let touches = |s: u64, e: u64| coding.iter().any(|&(a, b)| s <= b + 2 && e + 2 >= a);
+        let undecided_coding = mine.iter().any(|v| v.filter != "PASS" && v.class != "benign" && touches(v.pos, v.pos + v.r#ref.len() as u64 - 1))
+            || repeats.iter().any(|x| !x.certain() && regions_gene(r.regions, x).as_deref() == Some(gene) && touches(x.start + 1, x.end));
+        let open = if result == "none" { open_points(cnv_on, !uncertain.is_empty(), undecided_coding) } else { vec![] };
+        if !open.is_empty() {
+            let list = |de: bool| open.iter().map(|o| if de { o.2 } else { o.1 }).collect::<Vec<_>>().join("; ");
+            // "checked" would say too much here
+            st = json!({"en": format!("{}; not ruled out: {}", st["en"].as_str().unwrap_or("").replace("all exons checked", "all exons covered enough"), list(false)),
+                        "de": format!("{}; nicht ausgeschlossen: {}", st["de"].as_str().unwrap_or("").replace("alle Exons geprüft", "alle Exons ausreichend abgedeckt"), list(true))});
+        }
         writeln!(
             fg,
             "{gene}\t{nm}\t{result}\t{}\t{}\t{}\t{ecn}\t-\t{}\t{}\t{}\t{}\t{low_bp}\t{}",
@@ -550,14 +582,18 @@ pub fn run(r: &Run) -> io::Result<Value> {
             if uncertain.is_empty() { "-".into() } else { uncertain.join(",") },
             st["en"].as_str().unwrap_or("-"),
         )?;
-        genes_json.push(json!({
+        let mut gene_json = json!({
             "gene": gene, "transcript": {"refseq": nm, "ensembl": enst}, "result": result, "statement": st,
             "small_variants": pass.len(), "clinvar_plp": plp.len(), "loss_of_function": lof.len(),
             "exon_copy_number": if cnv_on { json!(gene_cnv) } else { Value::Null }, "cnv_candidates": null, "structural_variants": gene_sv.iter().map(|x| sv_json(x)).collect::<Vec<_>>(),
             "coverage": {"exon_count": n, "coding_mean_depth": depth, "pct20x": pct20, "uncertain_exons": uncertain,
                          "low_coverage_bp": low_bp,
                          "low_coverage_intervals": low_g.iter().map(|i| json!({"chrom": i["chrom"], "start": i["start"], "end": i["end"], "length": i["length"], "min_depth": i["minDepth"]})).collect::<Vec<_>>()},
-        }));
+        });
+        if *caller::LOW_GQ {
+            gene_json["not_ruled_out"] = json!(open.iter().map(|o| json!({"code": o.0, "en": o.1, "de": o.2})).collect::<Vec<_>>());
+        }
+        genes_json.push(gene_json);
     }
 
     let st = r.settings;
@@ -592,10 +628,11 @@ pub fn run(r: &Run) -> io::Result<Value> {
         rep["repeats"] = repeats_json(&repeats, r.regions);
     }
     // per cancer type: what the gene results mean (sources in assets/cancer_associations.json)
-    let status: Vec<(&str, &str)> = rep["genes"]
+    let status: Vec<(&str, &str, bool)> = rep["genes"]
         .as_array()
         .map(|a| a.iter().map(|g| (if g["gene"] == "BRCA1" { "BRCA1" } else { "BRCA2" }, g["result"].as_str().map(|x| match x {
-            "pathogenic" => "pathogenic", "candidate" => "candidate", "not_assessable" => "not_assessable", _ => "none" }).unwrap_or("none"))).collect())
+            "pathogenic" => "pathogenic", "candidate" => "candidate", "not_assessable" => "not_assessable", _ => "none" }).unwrap_or("none"),
+            g["not_ruled_out"].as_array().is_some_and(|o| !o.is_empty()))).collect())
         .unwrap_or_default();
     rep["cancer_risks"] = crate::cancer::risks(&status);
     let mut fj = File::create(format!("{}.json", r.prefix))?;
@@ -606,12 +643,16 @@ pub fn run(r: &Run) -> io::Result<Value> {
 }
 
 /// the repeats the reads do not decide, with what they show (all repeats: PREFIX.repeats.tsv)
+fn regions_gene(regions: &Bed, x: &caller::Repeat) -> Option<String> {
+    regions.iter().find(|(c, s, e, _)| *c == x.chrom && x.start < *e && x.end > *s).map(|b| b.3.clone())
+}
+
 fn repeats_json(repeats: &[caller::Repeat], regions: &Bed) -> Value {
     let uncertain: Vec<Value> = repeats
         .iter()
         .filter(|x| !x.certain())
         .map(|x| {
-            let gene = regions.iter().find(|(c, s, e, _)| *c == x.chrom && x.start < *e && x.end > *s).map(|b| b.3.clone());
+            let gene = regions_gene(regions, x);
             let (en, de) = x.reason();
             json!({"gene": gene, "chrom": x.chrom, "start": x.start + 1, "end": x.end, "repeat": x.unit, "reference_length": x.end - x.start,
                    "lengths": x.len, "reads": x.support, "gq": if x.len.is_some() { json!(x.gq.round()) } else { Value::Null },
@@ -633,4 +674,29 @@ fn input_info(r: &Run) -> Value {
         v["assembly"] = json!("GRCh38");
     }
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// "nothing found" names what it leaves open, and only then
+    #[test]
+    fn nothing_found_names_what_is_open() {
+        assert!(open_points(true, false, false).is_empty());
+        let codes = |v: Vec<(&'static str, &'static str, &'static str)>| v.iter().map(|o| o.0).collect::<Vec<_>>();
+        assert_eq!(codes(open_points(false, false, false)), ["exon_copy_number"]);
+        assert_eq!(codes(open_points(false, true, true)), ["exon_copy_number", "uncertain_exons", "undecided_coding"]);
+        let part = |open: bool| crate::cancer::risks(&[("BRCA1", "none", open), ("BRCA2", "none", false)])["cancers"][0]["genes"][0]["interpretation"]["en"].as_str().unwrap().to_string();
+        assert!(part(true).contains("incomplete") && !part(false).contains("incomplete"));
+    }
+
+    /// the coding parts: ATG to stop codon, without the UTRs of the first and last coding exon
+    #[test]
+    fn coding_parts() {
+        for (gene, lo, hi) in [("BRCA1", 43045678, 43124096), ("BRCA2", 32316461, 32398770)] {
+            let c = hgvs::coding(gene);
+            assert_eq!((c.iter().map(|x| x.0).min(), c.iter().map(|x| x.1).max()), (Some(lo), Some(hi)), "{gene}");
+        }
+    }
 }
