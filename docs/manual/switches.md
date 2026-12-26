@@ -27,6 +27,8 @@ again. After the change is confirmed on unseen data, the switch is removed in th
 | `BRCA12_DIAG` | on | `0`: no single-diagonal alignment in tandem repeats |
 | `BRCA12_SNV_SB` | on | `0`: no filter `SB` (heterozygous SNV with SOR > 3 and alt reads below 30 %) |
 | `BRCA12_TRACT` | on | `0`: indels in homopolymer runs of 10 bases and more come from the pair-HMM only, not from the run lengths the reads show |
+| `BRCA12_PHASE` | on | `0`: the reads of a homopolymer run are not split by chromosome with the heterozygous SNVs their pairs cover |
+| `BRCA12_RUN_PRIOR` | on | `0`: homopolymer runs are called without what 130 genomes show for each run (how common each length is, how often reads show it wrongly) |
 | `BRCA12_PANEL` | on | `0`: the TA repeat region in BRCA1 (chr17:43100501-43100710) is called by the pair-HMM only, without the known sequences of the region |
 | `BRCA12_CLIP` | on | `0`: no candidates from read ends the aligner cut off (duplications and deletions of 10 to 100 bases) |
 | `BRCA12_LOW_GQ` | on | `0`: no filter `GQ` for uncertain genotypes and no list of repeats (`PREFIX.repeats.tsv`, `repeats` in the JSON), and no list of what "no pathogenic variant found" leaves open |
@@ -41,6 +43,7 @@ again. After the change is confirmed on unseen data, the switch is removed in th
 | Variable | Effect |
 |---|---|
 | `BRCA12_DEBUG_POS`, `BRCA12_DEBUG_ALL` | caller details for one position on stderr (with read names) |
+| `BRCA12_RUN_FILE` | other table of known run lengths (format of `assets/brca12_run_lengths.tsv`), for leave-one-out measurements |
 | `BRCA12_PANEL_FILE` | other list of known sequences for the repeat region (sequence, tab, count per line), for leave-one-out measurements |
 | `BRCA12_TEST_IO_FAULT` | test hook: one injected I/O error after N records |
 | `BRCA12_WGS_COMMIT` | set at build time by the release workflow: the commit shown in the run log |
