@@ -92,6 +92,9 @@ const MADE_UP: f64 = 2.0;
 const GENERAL: f64 = 50.0;
 /// share of read pairs put on the wrong chromosome
 const WRONG_SIDE: f64 = 0.02;
+/// Below the limit for certain (30). On the 130 development genomes 3 of the 190 lengths that became
+/// certain through the other sources below it were wrong, 1 of the 252 above it.
+const ALONE_GQ: f64 = 25.0;
 const PRIOR: f64 = 0.01; // of another length than the reference, for 10 bases
 const PRIOR_GROWTH: f64 = 0.3; // per further base (log)
 
@@ -291,8 +294,21 @@ fn share(known: &BTreeMap<usize, f64>, l: usize) -> f64 {
     (known.get(&l).unwrap_or(&0.0) + MADE_UP * near) / (total + MADE_UP)
 }
 
-/// genotype of one run from what the reads show, or nothing when no read shows its length
+/// Genotype of one run from what the reads show, or nothing when no read shows its length. The known
+/// lengths and the chromosomes may choose the genotype but not make it certain on their own: when the
+/// reads without them do not reach `ALONE_GQ` for the same genotype, its GQ is at most that.
 pub fn genotype(seen: &Seen, sides: &[Seen; 2], known: Option<&Known>, ref_len: usize, read_len: usize, slip: f64) -> Option<Genotype> {
+    let mut g = weigh(seen, sides, known, ref_len, read_len, slip)?;
+    if known.is_some() || sides.iter().any(|s| !s.is_empty()) {
+        let alone = weigh(seen, &Default::default(), None, ref_len, read_len, slip)?;
+        if alone.len != g.len || alone.gq.round() < ALONE_GQ {
+            g.gq = g.gq.min(ALONE_GQ);
+        }
+    }
+    Some(g)
+}
+
+fn weigh(seen: &Seen, sides: &[Seen; 2], known: Option<&Known>, ref_len: usize, read_len: usize, slip: f64) -> Option<Genotype> {
     let obs: Vec<(Kind, usize, f64)> = seen.iter().filter(|x| x.0 .0 != Kind::Part).map(|(k, &n)| (k.0, k.1, n as f64)).collect();
     let parts: Vec<(usize, f64)> = seen.iter().filter(|x| x.0 .0 == Kind::Part).map(|(k, &n)| (k.1, n as f64)).collect();
     if obs.is_empty() {
@@ -472,5 +488,19 @@ mod tests {
             assert!((chrom == "chr13" || chrom == "chr17") && *start > 32_000_000);
             assert!(k.lengths.values().sum::<f64>() >= 20.0 && k.off[0].iter().sum::<f64>() > 0.0, "{chrom}:{start}");
         }
+    }
+
+    #[test]
+    fn known_lengths_alone_make_nothing_certain() {
+        use Kind::*;
+        let known = Known { lengths: [(22, 200.0), (23, 10.0)].into(), ..Default::default() };
+        // HG02984, chr17:43066813: 23 on both chromosomes, or 22 and 23
+        let v = seen(&[(Both, 22, 2), (Both, 23, 6), (Both, 24, 2), (Before, 22, 1), (Before, 23, 3), (Before, 24, 1), (After, 22, 2)]);
+        let with = genotype(&v, &Default::default(), Some(&known), 22, 150, 1.13).unwrap();
+        assert!(weigh(&v, &Default::default(), Some(&known), 22, 150, 1.13).unwrap().gq > 30.0);
+        assert_eq!(with.len, [22, 23]);
+        assert!(with.gq <= ALONE_GQ);
+        // clear reads stay certain
+        assert!(genotype(&seen(&[(Both, 23, 25)]), &Default::default(), Some(&known), 22, 150, 1.0).unwrap().gq > 30.0);
     }
 }
