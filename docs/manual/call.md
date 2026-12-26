@@ -19,7 +19,12 @@ will:
   length of the run, on the direction of the read and on the library; the first two come from a
   table measured on 130 genomes, the last one is estimated for each sample from its own runs. The
   most likely pair of lengths replaces the indels of the pair-HMM in the run. SNVs that only appear
-  because reads of another length were aligned without a gap are dropped.
+  because reads of another length were aligned without a gap are dropped. Two more sources help to
+  decide. A read pair that covers a certain heterozygous SNV outside the repeats belongs to one of
+  the two chromosomes, so the lengths can be read for each chromosome (`src/phase.rs`,
+  `BRCA12_PHASE=0` switches it off). And `assets/brca12_run_lengths.tsv` says for each run how common
+  each length is on the assembled chromosomes of 130 genomes and how often reads show this run
+  wrongly (`BRCA12_RUN_PRIOR=0`). A rare or new length is still called when the reads show it.
 - **The TA repeat region in an intron of BRCA1** (chr17:43100501-43100710, `src/panel.rs`), longer
   than a read. The read pairs are scored against 98 known sequences of the region
   (`assets/brca1_repeat_haplotypes.tsv`, from 204 assembled chromosomes); the best pair is then
@@ -42,4 +47,5 @@ reads for each, the GQ, `certain` or `uncertain` with the reason, and the next b
 genomes: `validation/certainty`.
 
 Records of the two repeat steps have FS and SOR 0.000. `BRCA12_TRACT=0` and `BRCA12_PANEL=0` switch the
-steps off ([switches](switches.md)); the measurement is in `validation/fewer_errors`.
+steps off ([switches](switches.md)); the measurements are in `validation/fewer_errors` and
+`validation/run_lengths`.

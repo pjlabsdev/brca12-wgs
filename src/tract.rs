@@ -86,6 +86,12 @@ const PART_WEIGHT: f64 = 0.3;
 const SPAN_LOSS: f64 = 0.1;
 /// ... and shows up more often among the reads that lost their phase
 const PHASE_LOSS: f64 = 0.1;
+/// made-up haplotypes per run for lengths nobody has shown
+const MADE_UP: f64 = 2.0;
+/// reads that the shares of all runs of that length count for next to those of the run itself
+const GENERAL: f64 = 50.0;
+/// share of read pairs put on the wrong chromosome
+const WRONG_SIDE: f64 = 0.02;
 const PRIOR: f64 = 0.01; // of another length than the reference, for 10 bases
 const PRIOR_GROWTH: f64 = 0.3; // per further base (log)
 
@@ -155,8 +161,12 @@ fn look(r: &Read, base: u8, left: &[u8], right: &[u8]) -> Option<(Kind, usize)> 
     best
 }
 
-/// run lengths of one tract, one per fragment
-pub fn observe(reads: &[&Read], t: &Tract, rf: &[u8], off: u64) -> BTreeMap<(Kind, usize), u32> {
+/// what the reads show: kind and length, number of fragments
+pub type Seen = BTreeMap<(Kind, usize), u32>;
+
+/// run lengths of one tract, one per fragment; all of them, and those of each chromosome of the block
+/// of SNVs in phase (`phase.rs`) that most of the fragments belong to
+pub fn observe(reads: &[&Read], t: &Tract, rf: &[u8], off: u64, phase: &crate::phase::Phase) -> (Seen, [Seen; 2]) {
     let (s, e) = ((t.start - off) as usize, (t.end - off) as usize);
     let (left, right) = (&rf[s - FLANK..s], &rf[e..e + FLANK]);
     let mut by: HashMap<&[u8], Vec<(Kind, usize)>> = HashMap::new();
@@ -168,15 +178,22 @@ pub fn observe(reads: &[&Read], t: &Tract, rf: &[u8], off: u64) -> BTreeMap<(Kin
         }
     }
     let mut out = BTreeMap::new();
-    for v in by.values() {
+    let mut blocks: BTreeMap<usize, (u32, [Seen; 2])> = BTreeMap::new();
+    for (name, v) in &by {
         // the better one of two mates; two equally good mates that disagree say nothing
         let kind = v.iter().map(|x| x.0).min().unwrap();
         let w: Vec<usize> = v.iter().filter(|x| x.0 == kind).map(|x| x.1).collect();
         if kind == Kind::Part || w.iter().all(|x| *x == w[0]) {
-            *out.entry((kind, *w.iter().max().unwrap())).or_insert(0) += 1;
+            let what = (kind, *w.iter().max().unwrap());
+            *out.entry(what).or_insert(0) += 1;
+            if let Some(&(block, side)) = phase.get(name) {
+                let b = blocks.entry(block).or_default();
+                b.0 += 1;
+                *b.1[side as usize].entry(what).or_insert(0) += 1;
+            }
         }
     }
-    out
+    (out, blocks.into_values().rev().max_by_key(|b| b.0).map(|b| b.1).unwrap_or_default())
 }
 
 /// How much more often reads of this sample slip than those of the PCR-free genomes behind `SEEN`
@@ -198,12 +215,25 @@ pub fn slippage<'a>(all: impl Iterator<Item = &'a BTreeMap<(Kind, usize), u32>>)
     ((off + 2.0) / (expected + 2.0)).clamp(1.0, 30.0)
 }
 
-fn likelihood(kind: Kind, seen: usize, true_len: usize, slip: f64) -> f64 {
+/// the shares of `SEEN` for a run, moved towards what the reads of the 130 genomes show at this very run
+fn shares(kind: Kind, true_len: usize, known: Option<&Known>) -> [f64; 16] {
     let bin = if true_len < 12 { 0 } else { ((true_len - 8) / 4).min(5) };
+    let mut row = SEEN[kind as usize][bin];
+    if let Some(k) = known {
+        let off = &k.off[kind as usize];
+        let n: f64 = off.iter().sum();
+        for (x, o) in row.iter_mut().zip(off) {
+            *x = (*x * GENERAL + o) / (n + GENERAL);
+        }
+    }
+    row
+}
+
+fn likelihood(kind: Kind, seen: usize, true_len: usize, slip: f64, known: Option<&Known>) -> f64 {
     let d = seen as i64 - true_len as i64;
-    let p = SEEN[kind as usize][bin][(d.clamp(-7, 8) + 7) as usize];
+    let row = shares(kind, true_len, known);
+    let p = row[(d.clamp(-7, 8) + 7) as usize];
     // more slippage: the lengths next to the true one, at the cost of the true one
-    let row = &SEEN[kind as usize][bin];
     let near = row[6] + row[8];
     let more = (near * slip).min(near.max(0.4));
     let p = match d {
@@ -218,8 +248,51 @@ fn likelihood(kind: Kind, seen: usize, true_len: usize, slip: f64) -> f64 {
     p + FLOOR[kind as usize]
 }
 
+/// What 130 HPRC genomes say about one run (`validation/run_lengths`): how many of the assembled
+/// haplotypes have which length, and how far off the true length the reads show it, by kind. Runs
+/// differ much there: of two runs of 26 and 28 bases one shows its length in 71 % of the spanning
+/// reads, the other in 97 %.
+#[derive(Default)]
+pub struct Known {
+    lengths: BTreeMap<usize, f64>,
+    off: [[f64; 16]; 3],
+}
+
+/// the runs with known lengths, by chromosome and start
+pub static KNOWN: std::sync::LazyLock<HashMap<(String, u64), Known>> = std::sync::LazyLock::new(|| {
+    if std::env::var("BRCA12_RUN_PRIOR").as_deref() == Ok("0") {
+        return HashMap::new();
+    }
+    let text = match std::env::var("BRCA12_RUN_FILE") {
+        Ok(p) => std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}: {e}")),
+        Err(_) => include_str!("../assets/brca12_run_lengths.tsv").to_string(),
+    };
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            let pairs = |x: &str| -> Vec<(i64, f64)> { x.split(',').filter_map(|x| x.split_once(':')).map(|(l, n)| (l.parse().unwrap(), n.parse().unwrap())).collect() };
+            let mut k = Known { lengths: pairs(f[4]).into_iter().map(|(l, n)| (l as usize, n)).collect(), ..Default::default() };
+            for (kind, x) in f[5].split(';').enumerate() {
+                for (d, n) in pairs(x) {
+                    k.off[kind][(d + 7) as usize] = n;
+                }
+            }
+            ((f[0].to_string(), f[1].parse().unwrap()), k)
+        })
+        .collect()
+});
+
+/// share of chromosomes with a run of length l: the haplotypes counted, and for lengths not among
+/// them a few made-up ones, fewer the further away the length is from the known ones
+fn share(known: &BTreeMap<usize, f64>, l: usize) -> f64 {
+    let total: f64 = known.values().sum();
+    let near = known.iter().map(|(&k, &n)| n / total * 0.5f64.powi((l.abs_diff(k) as i32).min(12))).sum::<f64>();
+    (known.get(&l).unwrap_or(&0.0) + MADE_UP * near) / (total + MADE_UP)
+}
+
 /// genotype of one run from what the reads show, or nothing when no read shows its length
-pub fn genotype(seen: &BTreeMap<(Kind, usize), u32>, ref_len: usize, read_len: usize, slip: f64) -> Option<Genotype> {
+pub fn genotype(seen: &Seen, sides: &[Seen; 2], known: Option<&Known>, ref_len: usize, read_len: usize, slip: f64) -> Option<Genotype> {
     let obs: Vec<(Kind, usize, f64)> = seen.iter().filter(|x| x.0 .0 != Kind::Part).map(|(k, &n)| (k.0, k.1, n as f64)).collect();
     let parts: Vec<(usize, f64)> = seen.iter().filter(|x| x.0 .0 == Kind::Part).map(|(k, &n)| (k.1, n as f64)).collect();
     if obs.is_empty() {
@@ -242,8 +315,10 @@ pub fn genotype(seen: &BTreeMap<(Kind, usize), u32>, ref_len: usize, read_len: u
     by_weight.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap().then(a.0.cmp(&b.0)));
     by_weight.truncate(16);
     let mut cand: Vec<usize> = by_weight.into_iter().map(|x| x.0).chain([ref_len]).collect();
+    cand.extend(known.into_iter().flat_map(|k| k.lengths.keys().copied()));
     cand.sort();
     cand.dedup();
+    let phased = sides.iter().any(|s| !s.is_empty());
     let changed = (PRIOR * (PRIOR_GROWTH * ref_len.saturating_sub(10) as f64).exp()).min(0.5).ln();
     let room = |l: usize| (read_len as f64 - 16.0 - l as f64).max(2.0);
     let at_least = |l: usize, h: usize| if l <= h { 1.0 } else { 0.12 * 0.3f64.powi((l - h).min(6) as i32 - 1) + 1e-3 };
@@ -254,15 +329,42 @@ pub fn genotype(seen: &BTreeMap<(Kind, usize), u32>, ref_len: usize, read_len: u
             if a == b && a != ref_len {
                 ll += 0.5f64.ln();
             }
+            if let Some(known) = known {
+                ll = (share(&known.lengths, a) * share(&known.lengths, b) * if a == b { 1.0 } else { 2.0 }).ln();
+            }
             let (more, gap) = (room(b) / room(a), (b - a) as f64);
             let w_span = 1.0 / (1.0 + more * (-SPAN_LOSS * gap).exp());
             let w_phase = 1.0 / (1.0 + more * (PHASE_LOSS * gap).exp());
+            // log-likelihood of n reads; `one` and `two` are the shares of the reads that come from a and b
+            let of = |k: Kind, l: usize, n: f64, one: f64, two: f64| match k {
+                Kind::Part if l <= a + 1 => 0.0,
+                Kind::Part => PART_WEIGHT * n * (0.5 * one * at_least(l, a) + 0.5 * two * at_least(l, b)).ln(),
+                _ => {
+                    let w = if k == Kind::Before { w_phase } else { w_span };
+                    WEIGHT[k as usize] * n * (w * one * likelihood(k, l, a, slip, known) + (1.0 - w) * two * likelihood(k, l, b, slip, known)).ln()
+                }
+            };
             for &(k, l, n) in &obs {
-                let w = if k == Kind::Before { w_phase } else { w_span };
-                ll += WEIGHT[k as usize] * n * (w * likelihood(k, l, a, slip) + (1.0 - w) * likelihood(k, l, b, slip)).ln();
+                ll += of(k, l, n, 1.0, 1.0);
             }
-            for &(l, n) in parts.iter().filter(|x| x.0 > a + 1) {
-                ll += PART_WEIGHT * n * (0.5 * at_least(l, a) + 0.5 * at_least(l, b)).ln();
+            for &(l, n) in &parts {
+                ll += of(Kind::Part, l, n, 1.0, 1.0);
+            }
+            if phased {
+                // the same reads, now with the chromosome they come from: a on the first and b on the
+                // second, or the other way round
+                let (mut plain, mut order) = (0.0, [0.0f64; 2]);
+                for (side, seen) in sides.iter().enumerate() {
+                    for (&(k, l), &n) in seen {
+                        plain += of(k, l, n as f64, 1.0, 1.0);
+                        for (o, sum) in order.iter_mut().enumerate() {
+                            let (one, two) = if a == b { (0.5, 0.5) } else if side == o { (1.0 - WRONG_SIDE, WRONG_SIDE) } else { (WRONG_SIDE, 1.0 - WRONG_SIDE) };
+                            *sum += of(k, l, n as f64, one, two);
+                        }
+                    }
+                }
+                let top = order[0].max(order[1]);
+                ll += top + (0.5 * (order[0] - top).exp() + 0.5 * (order[1] - top).exp()).ln() - plain;
             }
             all.push((ll, a, b));
         }
@@ -275,7 +377,7 @@ pub fn genotype(seen: &BTreeMap<(Kind, usize), u32>, ref_len: usize, read_len: u
     let mut support = [0, 0];
     for (&(k, l), &n) in seen {
         if k != Kind::Part {
-            support[(likelihood(k, l, b, slip) > likelihood(k, l, a, slip)) as usize] += n;
+            support[(likelihood(k, l, b, slip, known) > likelihood(k, l, a, slip, known)) as usize] += n;
         }
     }
     Some(Genotype { len: [a, b], qual: phred(reference), gq: all.get(1).map_or(99.0, |g| phred(g.0)).min(99.0), second: all.get(1).map(|g| [g.1, g.2]), support, reads: support[0] + support[1] })
@@ -316,14 +418,14 @@ mod tests {
     #[test]
     fn one_long_read_among_short_ones_is_heterozygous() {
         use Kind::*;
-        let g = |v: &[(Kind, usize, u32)], r| genotype(&seen(v), r, 150, 1.0).unwrap().len;
+        let g = |v: &[(Kind, usize, u32)], r| genotype(&seen(v), &Default::default(), None, r, 150, 1.0).unwrap().len;
         assert_eq!(g(&[(Both, 18, 7), (Both, 28, 2)], 18), [18, 28]);
         assert_eq!(g(&[(Both, 17, 20)], 18), [17, 17]);
         assert_eq!(g(&[(Both, 17, 20), (Both, 16, 1)], 17), [17, 17]);
         // reads that slip often are no second allele
         let v = seen(&[(Both, 17, 16), (Both, 16, 5)]);
-        assert_eq!(genotype(&v, 17, 150, 1.0).unwrap().len, [16, 17]);
-        assert_eq!(genotype(&v, 17, 150, 12.0).unwrap().len, [17, 17]);
+        assert_eq!(genotype(&v, &Default::default(), None, 17, 150, 1.0).unwrap().len, [16, 17]);
+        assert_eq!(genotype(&v, &Default::default(), None, 17, 150, 12.0).unwrap().len, [17, 17]);
         let clean = seen(&[(Both, 12, 30)]);
         let slipped = seen(&[(Both, 12, 25), (Both, 11, 4), (Both, 13, 1)]);
         assert_eq!(slippage([clean.clone(), clean.clone()].iter()), 1.0);
@@ -332,6 +434,43 @@ mod tests {
         let h = g(&[(Both, 26, 4), (Before, 26, 3), (Before, 27, 3), (Before, 37, 4), (Before, 38, 3), (Before, 39, 3)], 36);
         assert_eq!(h[0], 26);
         assert!((36..=38).contains(&h[1]), "{h:?}");
-        assert!(genotype(&seen(&[(Part, 12, 5)]), 18, 150, 1.0).is_none());
+        assert!(genotype(&seen(&[(Part, 12, 5)]), &Default::default(), None, 18, 150, 1.0).is_none());
+    }
+
+    #[test]
+    fn the_chromosome_of_the_reads_decides() {
+        use Kind::*;
+        let all = seen(&[(Both, 17, 9), (Both, 18, 5)]);
+        let g = |sides: [Seen; 2]| genotype(&all, &sides, None, 17, 150, 6.0).unwrap();
+        // the longer reads all on one chromosome: heterozygous, and surer than without
+        let split = g([seen(&[(Both, 17, 7)]), seen(&[(Both, 18, 5)])]);
+        assert_eq!(split.len, [17, 18]);
+        assert!(split.gq > g(Default::default()).gq);
+        // the same reads spread over both: slippage
+        let mixed = g([seen(&[(Both, 17, 5), (Both, 18, 2)]), seen(&[(Both, 17, 4), (Both, 18, 3)])]);
+        assert_eq!(mixed.len, [17, 17]);
+    }
+
+    #[test]
+    fn known_lengths_decide_close_calls_only() {
+        use Kind::*;
+        let known = Known { lengths: [(17, 200.0), (19, 60.0)].into(), ..Default::default() };
+        let g = |v: &[(Kind, usize, u32)]| genotype(&seen(v), &Default::default(), Some(&known), 17, 150, 1.0).unwrap().len;
+        assert_eq!(g(&[(Both, 17, 20)]), [17, 17]);
+        assert_eq!(g(&[(Both, 17, 10), (Both, 19, 8)]), [17, 19]);
+        // a length nobody has shown is still called
+        assert_eq!(g(&[(Both, 14, 20)]), [14, 14]);
+        assert_eq!(g(&[(Both, 17, 10), (Both, 22, 8)]), [17, 22]);
+        let sum: f64 = (0..80).map(|l| share(&known.lengths, l)).sum();
+        assert!(sum > 0.98 && sum < 1.05, "{sum}");
+    }
+
+    #[test]
+    fn the_table_fits_the_runs_of_the_genes() {
+        assert_eq!(KNOWN.len(), 162);
+        for ((chrom, start), k) in KNOWN.iter() {
+            assert!((chrom == "chr13" || chrom == "chr17") && *start > 32_000_000);
+            assert!(k.lengths.values().sum::<f64>() >= 20.0 && k.off[0].iter().sum::<f64>() > 0.0, "{chrom}:{start}");
+        }
     }
 }

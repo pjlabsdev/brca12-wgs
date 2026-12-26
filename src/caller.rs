@@ -781,6 +781,7 @@ static SNV_SB: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env:
 /// uncertain genotypes and repeats are marked and listed
 pub static LOW_GQ: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_LOW_GQ").as_deref() != Ok("0"));
 static CLIP: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_CLIP").as_deref() != Ok("0"));
+static PHASE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_PHASE").as_deref() != Ok("0"));
 static TRACT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_TRACT").as_deref() != Ok("0"));
 static PANEL: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("BRCA12_PANEL").as_deref() != Ok("0"));
 static MISMAP: std::sync::LazyLock<f64> = std::sync::LazyLock::new(|| std::env::var("BRCA12_MISMAP").ok().and_then(|v| v.parse().ok()).unwrap_or(5.0));
@@ -1420,24 +1421,32 @@ fn panel_calls(chrom: &str, rs: &[Read], rf: &[u8], off: u64, start: u64, end: u
 /// (`tract.rs`); where no read shows the length, the calls of the pair-HMM stay.
 fn tract_calls(chrom: &str, rs: &[Read], rf: &[u8], off: u64, start: u64, end: u64, mut calls: Vec<Call>, repeats: &mut Vec<Repeat>) -> Vec<Call> {
     let read_len = rs.iter().map(|r| r.seq.len()).max().unwrap_or(0);
-    let seen: Vec<(crate::tract::Tract, _)> = crate::tract::tracts(rf, off, start, end)
+    // the chromosome of each read pair, from the certain heterozygous SNVs
+    let sites: Vec<crate::phase::Site> = calls
+        .iter()
+        .filter(|c| *PHASE && c.filter == "PASS" && c.gt == (0, 1) && c.gq >= HET_GQ && c.allele.r#ref.len() == 1 && c.allele.alt.len() == 1)
+        .filter(|c| !repeats.iter().any(|r| c.allele.pos >= r.start && c.allele.pos < r.end))
+        .map(|c| crate::phase::Site { pos: c.allele.pos, alleles: [c.allele.r#ref[0], c.allele.alt[0]] })
+        .collect();
+    let phase = crate::phase::phase(rs, &sites);
+    let seen: Vec<(crate::tract::Tract, _, _)> = crate::tract::tracts(rf, off, start, end)
         .into_par_iter()
         .map(|t| {
             let over: Vec<&Read> = rs.iter().filter(|r| r.start < t.end + 60 && r.end + 60 > t.start).collect();
-            let seen = crate::tract::observe(&over, &t, rf, off);
-            (t, seen)
+            let (seen, sides) = crate::tract::observe(&over, &t, rf, off, &phase);
+            (t, seen, sides)
         })
         .collect();
     let slip = crate::tract::slippage(seen.iter().map(|x| &x.1));
     let debug = std::env::var("BRCA12_DEBUG_POS").ok().and_then(|p| p.parse::<u64>().ok());
     let found: Vec<(crate::tract::Tract, crate::tract::Genotype)> = seen
         .into_iter()
-        .filter_map(|(t, seen)| {
+        .filter_map(|(t, seen, sides)| {
             let mut site = Repeat { chrom: chrom.to_string(), start: t.start, end: t.end, unit: (t.base as char).to_string(), len: None, second: None, support: [0, 0], reads: 0, gq: 0.0 };
-            if debug.is_some_and(|p| p + 20 > t.start && p < t.end + 20) {
-                eprintln!("run {}-{} {} slippage {slip:.2}: {seen:?}", t.start, t.end, t.base as char);
+            if debug.is_some_and(|p| p == 0 || p + 20 > t.start && p < t.end + 20) {
+                eprintln!("run {}-{} {} slippage {slip:.2}: {seen:?} by chromosome {sides:?}", t.start, t.end, t.base as char);
             }
-            let g = crate::tract::genotype(&seen, (t.end - t.start) as usize, read_len, slip);
+            let g = crate::tract::genotype(&seen, &sides, crate::tract::KNOWN.get(&(chrom.to_string(), t.start)), (t.end - t.start) as usize, read_len, slip);
             if let Some(g) = &g {
                 site = Repeat { len: Some(g.len), second: g.second, support: g.support, reads: g.reads, gq: g.gq, ..site };
             }

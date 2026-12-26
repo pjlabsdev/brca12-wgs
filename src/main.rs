@@ -24,6 +24,7 @@ mod report;
 mod runlog;
 mod sv;
 mod panel;
+mod phase;
 mod tract;
 mod util;
 mod update;
